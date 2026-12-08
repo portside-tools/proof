@@ -14,7 +14,7 @@
 
 An agent-agnostic **CLI, MCP server, and Skill bundle** that replaces hand-written "everything passed" claims with an empirical, 60-second **Review Packet**.
 
-`proof` auto-detects your repository's verification **Gates** (`typecheck`, `lint`, `test`, `build`, `anchor`, `pgcheck`, Python `pytest`/`ruff`, plus optional `.proof.json`), executes them concurrently with bounded workers and trimmed failure excerpts, and pairs the results with a **Risk Radar** across your active git **Diff Scope**.
+`proof` auto-detects your repository's verification **Gates** (`typecheck`, `lint`, `test`, `build`, `anchor`, `pgcheck`, `envguard`, Python `pytest`/`ruff`, plus optional `.proof.json`), executes them concurrently with bounded workers and trimmed failure excerpts, and pairs the results with a **Risk Radar** across your active git **Diff Scope**.
 
 ---
 
@@ -36,6 +36,7 @@ When reviewing AI-written changes across 1–2 active coding threads:
   - **Node (`package.json`)**: `typecheck`, `lint`, `test` (heavy), `build` (heavy), or `check` (when `typecheck`/`lint` aren't split).
   - **Anchor**: Runs `anchor check` when `GLOSSARY.md`, `docs/adr/`, or `.anchor/invariants.md` exists (degrades gracefully to `skipped` if not installed).
   - **pgcheck**: Runs `pgcheck verify` when `supabase/migrations/`, `supabase/schema.sql`, or `prisma/migrations/` exists (degrades gracefully if not installed).
+  - **envguard**: Runs `envguard check` when `.env.example`, `.env`, or `.env.local` exists, or when `package.json` exists alongside `src/`, `app/`, or `lib/` (degrades gracefully if not installed).
   - **Python**: Detects `ruff` and `pytest` when `pyproject.toml` exists.
 - **Concurrent Execution & Trimmed Excerpts**: Runs independent **Gates** concurrently (capped at 3 workers by default, configurable timeout) and trims failure logs to the last 25 high-signal lines.
 - **High-Signal Risk Radar**: Categorizes changed files into:
@@ -162,6 +163,6 @@ Before reporting a coding task complete:
 
 1. **Git Diff Resolver** (`src/git.ts`): Resolves smart **Diff Scope** (`working-tree`, `staged`, or `branch`) and collects `--name-status`, `--numstat`, untracked files, and unified patch text.
 2. **Risk Radar Engine** (`src/risk.ts`): Categorizes changed files into risk buckets, extracts changed env keys from added lines, and calculates test-to-source ratios.
-3. **Gate Discovery & Runner** (`src/gates.ts`): Auto-detects Node/Anchor/pgcheck/Python/**`.proof.json`** **Gates** and executes them concurrently with timeouts and trimmed excerpts.
+3. **Gate Discovery & Runner** (`src/gates.ts`): Auto-detects Node/Anchor/pgcheck/envguard/Python/**`.proof.json`** **Gates** and executes them concurrently with timeouts and trimmed excerpts.
 4. **Packet Assembler** (`src/packet.ts`): Combines **Gate** results + **Risk Radar** into structured JSON and 60-second Markdown.
 5. **CLI & MCP Server** (`src/cli.ts`, `src/server.ts`, `src/index.ts`, `skills/proof/SKILL.md`): Exposes `collect_proof` and `inspect_diff_risk` over stdio MCP and `proof collect` / `proof risk` on the CLI.

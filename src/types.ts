@@ -36,6 +36,7 @@ export type GateKind =
   | 'check'
   | 'anchor'
   | 'pgcheck'
+  | 'envguard'
   | 'python'
   | 'custom';
 

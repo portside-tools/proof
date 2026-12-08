@@ -9,7 +9,7 @@ The combined output containing the diff scope, empirical **Gate** execution resu
 _Avoid_: Test report, CI dump
 
 **Gate**:
-A deterministic verification command auto-detected from the repository (such as `typecheck`, `lint`, `test`, `build`, `anchor`, or `pgcheck`) or declared in `.proof.json`.
+A deterministic verification command auto-detected from the repository (such as `typecheck`, `lint`, `test`, `build`, `anchor`, `pgcheck`, or `envguard`) or declared in `.proof.json`.
 _Avoid_: Hook, pipeline stage
 
 **Risk Radar**:

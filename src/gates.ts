@@ -41,7 +41,7 @@ function detectPackageManager(rootDir: string): string {
 
 function resolveSiblingOrPathTool(
   rootDir: string,
-  toolName: 'anchor' | 'pgcheck',
+  toolName: 'anchor' | 'pgcheck' | 'envguard',
 ): { command: string; argsPrefix: string[] } | null {
   const localBin = path.join(
     rootDir,
@@ -71,7 +71,7 @@ export function loadProofConfig(rootDir: string): ProofConfigFile {
 
 /**
  * Auto-detects verification Gates from the repository (package.json, Anchor, pgcheck,
- * Python pyproject.toml) and merges any custom gates declared in `.proof.json`.
+ * envguard, Python pyproject.toml) and merges any custom gates declared in `.proof.json`.
  */
 export function discoverGates(rootDir: string): GateDefinition[] {
   const gates: GateDefinition[] = [];
@@ -170,7 +170,29 @@ export function discoverGates(rootDir: string): GateDefinition[] {
     });
   }
 
-  // 4. Python gates (pyproject.toml)
+  // 4. envguard drift & leak verification
+  const hasEnvFiles =
+    existsSync(path.join(rootDir, '.env.example')) ||
+    existsSync(path.join(rootDir, '.env')) ||
+    existsSync(path.join(rootDir, '.env.local'));
+  const hasNodeSourceDir =
+    existsSync(path.join(rootDir, 'package.json')) &&
+    (existsSync(path.join(rootDir, 'src')) ||
+      existsSync(path.join(rootDir, 'app')) ||
+      existsSync(path.join(rootDir, 'lib')));
+  if (hasEnvFiles || hasNodeSourceDir) {
+    const resolved = resolveSiblingOrPathTool(rootDir, 'envguard');
+    gates.push({
+      id: 'envguard',
+      label: 'Envguard Drift',
+      kind: 'envguard',
+      command: resolved?.command ?? 'envguard',
+      args: [...(resolved?.argsPrefix ?? []), 'check', '--dir', rootDir],
+      optional: true,
+    });
+  }
+
+  // 5. Python gates (pyproject.toml)
   if (existsSync(path.join(rootDir, 'pyproject.toml'))) {
     if (commandExistsOnPath('ruff')) {
       gates.push({
@@ -195,7 +217,7 @@ export function discoverGates(rootDir: string): GateDefinition[] {
     }
   }
 
-  // 5. Custom gates from optional .proof.json
+  // 6. Custom gates from optional .proof.json
   if (Array.isArray(config.gates)) {
     for (const custom of config.gates) {
       if (!custom.id || !custom.command) continue;

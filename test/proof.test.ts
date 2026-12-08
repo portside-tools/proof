@@ -139,6 +139,26 @@ describe('Gate auto-detection & Review Packet execution', () => {
     ]);
   });
 
+  it('auto-detects envguard when .env files or Node source directories exist', () => {
+    const envDir = makeTempDir();
+    writeFileSync(path.join(envDir, '.env.example'), 'API_URL=https://example.com\n');
+    const envGates = discoverGates(envDir);
+    expect(envGates.map((g) => g.id)).toEqual(['envguard']);
+    expect(envGates[0]).toMatchObject({
+      id: 'envguard',
+      label: 'Envguard Drift',
+      kind: 'envguard',
+      optional: true,
+    });
+    expect(envGates[0]?.args.slice(-3)).toEqual(['check', '--dir', envDir]);
+
+    const nodeSrcDir = makeTempDir();
+    writeFileSync(path.join(nodeSrcDir, 'package.json'), JSON.stringify({ name: 'app' }));
+    mkdirSync(path.join(nodeSrcDir, 'src'));
+    const nodeGates = discoverGates(nodeSrcDir);
+    expect(nodeGates.map((g) => g.id)).toEqual(['envguard']);
+  });
+
   it('runs passing and failing custom gates and skips heavy gates in fast mode', async () => {
     const dir = makeTempDir();
     writeFileSync(
