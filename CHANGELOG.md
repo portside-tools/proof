@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.4.0] - 2026-12-08
+
+### Features
+
+- add proof pr CLI and generate_pr_body MCP tool
+
 ## [0.3.0] - 2026-12-08
 
 ### Features

@@ -1,6 +1,6 @@
 {
   "name": "@saksia/proof",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "60-second Proof-of-Work and Review Packet CLI, MCP server, and Skill for AI coding agents.",
   "license": "MIT",
   "repository": {
