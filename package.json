@@ -5,7 +5,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/BinongoIsrael/proof.git"
+    "url": "git+https://github.com/portside-tools/proof.git"
   },
   "type": "module",
   "main": "./dist/packet.js",
