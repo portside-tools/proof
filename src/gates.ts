@@ -1,0 +1,359 @@
+import { execFileSync, spawn } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import type { GateDefinition, GateResult, ProofConfigFile } from './types.js';
+
+const DEFAULT_TIMEOUT_MS = 120_000;
+const DEFAULT_CONCURRENCY = 3;
+const MAX_EXCERPT_LINES = 25;
+
+const IS_WIN = process.platform === 'win32';
+
+function readJsonSafe<T>(filePath: string): T | null {
+  if (!existsSync(filePath)) return null;
+  try {
+    return JSON.parse(readFileSync(filePath, 'utf8')) as T;
+  } catch {
+    return null;
+  }
+}
+
+function commandExistsOnPath(bin: string): boolean {
+  try {
+    execFileSync(IS_WIN ? 'where' : 'which', [bin], {
+      stdio: 'ignore',
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function detectPackageManager(rootDir: string): string {
+  if (existsSync(path.join(rootDir, 'pnpm-lock.yaml'))) {
+    return IS_WIN ? 'pnpm.cmd' : 'pnpm';
+  }
+  if (existsSync(path.join(rootDir, 'yarn.lock'))) {
+    return IS_WIN ? 'yarn.cmd' : 'yarn';
+  }
+  return IS_WIN ? 'npm.cmd' : 'npm';
+}
+
+function resolveSiblingOrPathTool(
+  rootDir: string,
+  toolName: 'anchor' | 'pgcheck',
+): { command: string; argsPrefix: string[] } | null {
+  const localBin = path.join(
+    rootDir,
+    'node_modules',
+    '.bin',
+    IS_WIN ? `${toolName}.cmd` : toolName,
+  );
+  if (existsSync(localBin)) {
+    return { command: localBin, argsPrefix: [] };
+  }
+
+  const siblingDist = path.resolve(rootDir, '..', toolName, 'dist', 'index.js');
+  if (existsSync(siblingDist)) {
+    return { command: process.execPath, argsPrefix: [siblingDist] };
+  }
+
+  if (commandExistsOnPath(toolName)) {
+    return { command: IS_WIN ? `${toolName}.cmd` : toolName, argsPrefix: [] };
+  }
+
+  return null;
+}
+
+export function loadProofConfig(rootDir: string): ProofConfigFile {
+  return readJsonSafe<ProofConfigFile>(path.join(rootDir, '.proof.json')) ?? {};
+}
+
+/**
+ * Auto-detects verification Gates from the repository (package.json, Anchor, pgcheck,
+ * Python pyproject.toml) and merges any custom gates declared in `.proof.json`.
+ */
+export function discoverGates(rootDir: string): GateDefinition[] {
+  const gates: GateDefinition[] = [];
+  const config = loadProofConfig(rootDir);
+
+  // 1. Node / package.json scripts
+  const pkg = readJsonSafe<{ scripts?: Record<string, string> }>(
+    path.join(rootDir, 'package.json'),
+  );
+  if (pkg?.scripts) {
+    const pm = detectPackageManager(rootDir);
+    const scripts = pkg.scripts;
+    const hasTypecheck = typeof scripts.typecheck === 'string';
+    const hasLint = typeof scripts.lint === 'string';
+
+    if (hasTypecheck) {
+      gates.push({
+        id: 'typecheck',
+        label: 'Typecheck',
+        kind: 'typecheck',
+        command: pm,
+        args: ['run', 'typecheck'],
+      });
+    }
+    if (hasLint) {
+      gates.push({
+        id: 'lint',
+        label: 'Lint',
+        kind: 'lint',
+        command: pm,
+        args: ['run', 'lint'],
+      });
+    }
+    if (!hasTypecheck && !hasLint && typeof scripts.check === 'string') {
+      gates.push({
+        id: 'check',
+        label: 'Check',
+        kind: 'check',
+        command: pm,
+        args: ['run', 'check'],
+      });
+    }
+    if (typeof scripts.test === 'string') {
+      gates.push({
+        id: 'test',
+        label: 'Tests',
+        kind: 'test',
+        command: pm,
+        args: ['test'],
+        heavy: true,
+      });
+    }
+    if (typeof scripts.build === 'string') {
+      gates.push({
+        id: 'build',
+        label: 'Build',
+        kind: 'build',
+        command: pm,
+        args: ['run', 'build'],
+        heavy: true,
+      });
+    }
+  }
+
+  // 2. Anchor drift check (when repo has Anchor governance files)
+  const hasAnchorFiles =
+    existsSync(path.join(rootDir, 'GLOSSARY.md')) ||
+    existsSync(path.join(rootDir, '.anchor', 'invariants.md')) ||
+    existsSync(path.join(rootDir, 'docs', 'adr'));
+  if (hasAnchorFiles) {
+    const resolved = resolveSiblingOrPathTool(rootDir, 'anchor');
+    gates.push({
+      id: 'anchor',
+      label: 'Anchor Drift',
+      kind: 'anchor',
+      command: resolved?.command ?? 'anchor',
+      args: [...(resolved?.argsPrefix ?? []), 'check'],
+      optional: true,
+    });
+  }
+
+  // 3. pgcheck migration & RLS verification (when repo has Supabase or Prisma SQL)
+  const hasSqlSource =
+    existsSync(path.join(rootDir, 'supabase', 'migrations')) ||
+    existsSync(path.join(rootDir, 'supabase', 'schema.sql')) ||
+    existsSync(path.join(rootDir, 'prisma', 'migrations'));
+  if (hasSqlSource) {
+    const resolved = resolveSiblingOrPathTool(rootDir, 'pgcheck');
+    gates.push({
+      id: 'pgcheck',
+      label: 'pgcheck Migrations & RLS',
+      kind: 'pgcheck',
+      command: resolved?.command ?? 'pgcheck',
+      args: [...(resolved?.argsPrefix ?? []), 'verify', '--dir', rootDir],
+      optional: true,
+    });
+  }
+
+  // 4. Python gates (pyproject.toml)
+  if (existsSync(path.join(rootDir, 'pyproject.toml'))) {
+    if (commandExistsOnPath('ruff')) {
+      gates.push({
+        id: 'ruff',
+        label: 'Ruff Lint',
+        kind: 'python',
+        command: 'ruff',
+        args: ['check', '.'],
+        optional: true,
+      });
+    }
+    if (commandExistsOnPath('pytest')) {
+      gates.push({
+        id: 'pytest',
+        label: 'Pytest',
+        kind: 'python',
+        command: 'pytest',
+        args: ['-q'],
+        heavy: true,
+        optional: true,
+      });
+    }
+  }
+
+  // 5. Custom gates from optional .proof.json
+  if (Array.isArray(config.gates)) {
+    for (const custom of config.gates) {
+      if (!custom.id || !custom.command) continue;
+      gates.push({
+        id: custom.id,
+        label: custom.label ?? custom.id,
+        kind: 'custom',
+        command: custom.command,
+        args: custom.args ?? [],
+        heavy: custom.heavy,
+        timeoutMs: custom.timeoutMs,
+      });
+    }
+  }
+
+  return gates;
+}
+
+export function trimExcerpt(raw: string, maxLines = MAX_EXCERPT_LINES): string {
+  const lines = raw
+    .split(/\r?\n/)
+    .map((line) => line.trimEnd())
+    .filter((line) => line.trim().length > 0);
+  if (lines.length <= maxLines) {
+    return lines.join('\n');
+  }
+  return `… (${lines.length - maxLines} earlier lines trimmed)\n${lines.slice(-maxLines).join('\n')}`;
+}
+
+export function runSingleGate(
+  gate: GateDefinition,
+  rootDir: string,
+  defaultTimeoutMs = DEFAULT_TIMEOUT_MS,
+): Promise<GateResult> {
+  const start = Date.now();
+  const timeoutMs = gate.timeoutMs ?? defaultTimeoutMs;
+  const commandLine = [path.basename(gate.command), ...gate.args].join(' ');
+
+  return new Promise((resolve) => {
+    const useCmdWrapper = IS_WIN && /\.(cmd|bat)$/i.test(gate.command);
+    const spawnCmd = useCmdWrapper ? 'cmd.exe' : gate.command;
+    const spawnArgs = useCmdWrapper ? ['/d', '/s', '/c', gate.command, ...gate.args] : gate.args;
+
+    let output = '';
+    let settled = false;
+
+    const child = spawn(spawnCmd, spawnArgs, {
+      cwd: gate.cwd ?? rootDir,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      child.kill();
+      resolve({
+        id: gate.id,
+        label: gate.label,
+        kind: gate.kind,
+        status: 'timeout',
+        commandLine,
+        exitCode: null,
+        durationMs: Date.now() - start,
+        summary: `Timed out after ${Math.round(timeoutMs / 1000)}s`,
+        excerpt: trimExcerpt(output),
+      });
+    }, timeoutMs);
+
+    child.stdout?.on('data', (chunk: Buffer) => {
+      output += chunk.toString('utf8');
+    });
+    child.stderr?.on('data', (chunk: Buffer) => {
+      output += chunk.toString('utf8');
+    });
+
+    child.on('error', (err: NodeJS.ErrnoException) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (gate.optional && err.code === 'ENOENT') {
+        resolve({
+          id: gate.id,
+          label: gate.label,
+          kind: gate.kind,
+          status: 'skipped',
+          commandLine,
+          exitCode: null,
+          durationMs: Date.now() - start,
+          summary: `${gate.id} binary not available`,
+        });
+        return;
+      }
+      resolve({
+        id: gate.id,
+        label: gate.label,
+        kind: gate.kind,
+        status: 'failed',
+        commandLine,
+        exitCode: null,
+        durationMs: Date.now() - start,
+        summary: err.message,
+      });
+    });
+
+    child.on('close', (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      const durationMs = Date.now() - start;
+      if (code === 0) {
+        resolve({
+          id: gate.id,
+          label: gate.label,
+          kind: gate.kind,
+          status: 'passed',
+          commandLine,
+          exitCode: 0,
+          durationMs,
+        });
+      } else {
+        resolve({
+          id: gate.id,
+          label: gate.label,
+          kind: gate.kind,
+          status: 'failed',
+          commandLine,
+          exitCode: code,
+          durationMs,
+          excerpt: trimExcerpt(output),
+        });
+      }
+    });
+  });
+}
+
+/**
+ * Runs a list of Gates concurrently with a bounded worker cap, preserving gate order.
+ */
+export async function runGatesConcurrently(
+  gates: GateDefinition[],
+  rootDir: string,
+  options: { concurrency?: number; timeoutMs?: number } = {},
+): Promise<GateResult[]> {
+  const concurrency = Math.max(1, options.concurrency ?? DEFAULT_CONCURRENCY);
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const results = new Array<GateResult>(gates.length);
+  let nextIndex = 0;
+
+  async function worker(): Promise<void> {
+    while (nextIndex < gates.length) {
+      const idx = nextIndex++;
+      const gate = gates[idx]!;
+      results[idx] = await runSingleGate(gate, rootDir, timeoutMs);
+    }
+  }
+
+  const workerCount = Math.min(concurrency, gates.length);
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+  return results;
+}
