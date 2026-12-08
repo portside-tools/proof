@@ -52,6 +52,8 @@ export interface GateDefinition {
   heavy?: boolean;
   /** Optional gates degrade gracefully to 'skipped' if the executable is missing. */
   optional?: boolean;
+  /** Optional glob/prefix patterns; gate is skipped if no changed file matches. */
+  ifChanged?: string[];
 }
 
 export type GateStatus = 'passed' | 'failed' | 'skipped' | 'timeout';
@@ -76,6 +78,7 @@ export interface ProofConfigFile {
     args?: string[];
     heavy?: boolean;
     timeoutMs?: number;
+    ifChanged?: string[];
   }>;
   skip?: string[];
   timeoutMs?: number;

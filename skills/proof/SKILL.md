@@ -14,5 +14,8 @@ Use `proof`'s MCP tools to replace hand-written "tests passed" claims with an em
 ## 2. Before Handing Work Back — Collect Proof
 
 - Call `collect_proof` (use `fast: true` only during intermediate iterations; run full `fast: false` before final handoff).
-- Fix any failing **Gate** (`typecheck`, `lint`, `test`, `build`, `anchor`, `pgcheck`) before reporting completion.
+- Tune execution when needed with `timeoutMs` / `concurrency` (or CLI `--timeout <ms>` / `--concurrency <n>`).
+- Auto-detection supports npm, pnpm, yarn, and Bun (`bun.lock` / `bun.lockb`), plus optional `.proof.json` custom **Gates** with `ifChanged` glob/prefix filters.
+- Failed **Gate** excerpts automatically redact common secrets (API keys, GitHub tokens, Bearer tokens, JWTs, and database URL credentials) before returning or writing output.
+- Fix any failing **Gate** (`typecheck`, `lint`, `test`, `build`, `anchor`, `pgcheck`, `envguard`) before reporting completion.
 - Include the compact `markdown` **Review Packet** table and any **Risk Radar** signals in your final response so the developer can review in 60 seconds.

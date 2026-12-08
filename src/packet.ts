@@ -1,12 +1,27 @@
 import path from 'node:path';
-import { discoverGates, loadProofConfig, runGatesConcurrently } from './gates.js';
+import {
+  detectPackageManager,
+  discoverGates,
+  loadProofConfig,
+  matchesIfChanged,
+  redactSecrets,
+  runGatesConcurrently,
+} from './gates.js';
 import { inspectDiffRisk } from './risk.js';
 import type { CollectProofOptions, GateResult, ReviewPacket, RiskRadar } from './types.js';
 
 export * from './types.js';
 export { collectGitDiff } from './git.js';
 export { buildRiskRadar, extractChangedEnvKeys, inspectDiffRisk } from './risk.js';
-export { discoverGates, loadProofConfig, runGatesConcurrently, runSingleGate } from './gates.js';
+export {
+  detectPackageManager,
+  discoverGates,
+  loadProofConfig,
+  matchesIfChanged,
+  redactSecrets,
+  runGatesConcurrently,
+  runSingleGate,
+} from './gates.js';
 
 /**
  * Collects a full 60-second Review Packet: resolves Diff Scope + Risk Radar
@@ -61,6 +76,22 @@ export async function collectProof(
         summary: 'Skipped in fast mode',
       });
       continue;
+    }
+    if (gate.ifChanged && gate.ifChanged.length > 0) {
+      const changedPaths = diff.files.map((f) => f.path);
+      if (!matchesIfChanged(changedPaths, gate.ifChanged)) {
+        skippedResults.push({
+          id: gate.id,
+          label: gate.label,
+          kind: gate.kind,
+          status: 'skipped',
+          commandLine: [path.basename(gate.command), ...gate.args].join(' '),
+          exitCode: null,
+          durationMs: 0,
+          summary: 'Skipped (no matching changed files)',
+        });
+        continue;
+      }
     }
     toRun.push(gate);
   }

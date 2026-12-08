@@ -16,7 +16,7 @@ const USAGE = `proof - 60-second Proof-of-Work & Review Packet CLI and MCP serve
 Usage:
   proof                   Start the MCP server over stdio
   proof mcp               Start the MCP server over stdio
-  proof collect [--dir <path>] [--fast] [--staged] [--base <ref>] [--only a,b] [--skip a,b] [--out <file>] [--json]
+  proof collect [--dir <path>] [--fast] [--staged] [--base <ref>] [--only a,b] [--skip a,b] [--timeout <ms>] [--concurrency <n>] [--out <file>] [--json]
                           Run detected verification Gates and output a Review Packet
   proof risk [--dir <path>] [--staged] [--base <ref>] [--json]
                           Inspect the active Diff Scope Risk Radar in <1s without running commands`;
@@ -44,6 +44,8 @@ async function main(): Promise<void> {
       baseRef: parsed.baseRef,
       only: parsed.only,
       skip: parsed.skip,
+      timeoutMs: parsed.timeoutMs,
+      concurrency: parsed.concurrency,
     });
     const output = parsed.json ? JSON.stringify(packet, null, 2) : formatPacketMarkdown(packet);
     if (parsed.outPath) {

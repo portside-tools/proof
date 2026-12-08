@@ -89,13 +89,25 @@ export function createProofServer(defaultRoot = process.cwd()): McpServer {
           .array(z.string())
           .optional()
           .describe('Optional Gate IDs to skip.'),
+        timeoutMs: z
+          .number()
+          .int()
+          .positive()
+          .optional()
+          .describe('Optional per-gate timeout in milliseconds (overrides default and .proof.json).'),
+        concurrency: z
+          .number()
+          .int()
+          .positive()
+          .optional()
+          .describe('Optional maximum number of concurrent gates (overrides default and .proof.json).'),
         outPath: z
           .string()
           .optional()
           .describe('Optional file path to write the Markdown Review Packet.'),
       },
     },
-    async ({ rootDir, fast, staged, baseRef, only, skip, outPath }) => {
+    async ({ rootDir, fast, staged, baseRef, only, skip, timeoutMs, concurrency, outPath }) => {
       try {
         const root = rootDir ?? defaultRoot;
         assertRootExists(root);
@@ -106,6 +118,8 @@ export function createProofServer(defaultRoot = process.cwd()): McpServer {
           baseRef,
           only,
           skip,
+          timeoutMs,
+          concurrency,
         });
         const markdown = formatPacketMarkdown(packet);
 

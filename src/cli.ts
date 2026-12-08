@@ -5,6 +5,8 @@ export interface ParsedCollectArgs {
   baseRef?: string;
   only?: string[];
   skip?: string[];
+  timeoutMs?: number;
+  concurrency?: number;
   outPath?: string;
   json: boolean;
 }
@@ -31,6 +33,17 @@ function splitCsv(value: string): string[] {
     .filter(Boolean);
 }
 
+function parsePositiveInt(raw: string, flag: string): number {
+  if (!/^\d+$/.test(raw.trim())) {
+    throw new Error(`Invalid positive integer for ${flag}: ${raw}`);
+  }
+  const value = Number.parseInt(raw.trim(), 10);
+  if (!Number.isSafeInteger(value) || value <= 0) {
+    throw new Error(`Invalid positive integer for ${flag}: ${raw}`);
+  }
+  return value;
+}
+
 export function parseCollectArgs(args: string[]): ParsedCollectArgs {
   const parsed: ParsedCollectArgs = {
     fast: false,
@@ -55,6 +68,12 @@ export function parseCollectArgs(args: string[]): ParsedCollectArgs {
       i++;
     } else if (arg === '--skip') {
       parsed.skip = splitCsv(takeValue(args, i, arg));
+      i++;
+    } else if (arg === '--timeout') {
+      parsed.timeoutMs = parsePositiveInt(takeValue(args, i, arg), arg);
+      i++;
+    } else if (arg === '--concurrency') {
+      parsed.concurrency = parsePositiveInt(takeValue(args, i, arg), arg);
       i++;
     } else if (arg === '--out') {
       parsed.outPath = takeValue(args, i, arg);

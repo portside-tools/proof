@@ -33,12 +33,12 @@ When reviewing AI-written changes across 1–2 active coding threads:
 
 - **Smart Diff Scope**: Automatically diffs your working tree vs `HEAD` when dirty; if clean, diffs your current branch against `main`/`develop` (or `HEAD~1`). Override anytime with `--staged` or `--base <ref>`.
 - **Zero-Config Gate Auto-Detection (+ optional `.proof.json`)**:
-  - **Node (`package.json`)**: `typecheck`, `lint`, `test` (heavy), `build` (heavy), or `check` (when `typecheck`/`lint` aren't split).
+  - **Node / Bun (`package.json`)**: `typecheck`, `lint`, `test` (heavy), `build` (heavy), or `check` (when `typecheck`/`lint` aren't split). Automatically detects `bun` (`bun.lock` / `bun.lockb`), `pnpm`, `yarn`, or `npm`.
   - **Anchor**: Runs `anchor check` when `GLOSSARY.md`, `docs/adr/`, or `.anchor/invariants.md` exists (degrades gracefully to `skipped` if not installed).
   - **pgcheck**: Runs `pgcheck verify` when `supabase/migrations/`, `supabase/schema.sql`, or `prisma/migrations/` exists (degrades gracefully if not installed).
   - **envguard**: Runs `envguard check` when `.env.example`, `.env`, or `.env.local` exists, or when `package.json` exists alongside `src/`, `app/`, or `lib/` (degrades gracefully if not installed).
   - **Python**: Detects `ruff` and `pytest` when `pyproject.toml` exists.
-- **Concurrent Execution & Trimmed Excerpts**: Runs independent **Gates** concurrently (capped at 3 workers by default, configurable timeout) and trims failure logs to the last 25 high-signal lines.
+- **Concurrent Execution, Secret Redaction & Trimmed Excerpts**: Runs independent **Gates** concurrently (capped at 3 workers by default, configurable via `--concurrency` / `--timeout` or `.proof.json`), trims failure logs to the last 25 high-signal lines, and automatically redacts common secrets (Stripe keys, GitHub tokens, Bearer tokens, JWTs, and database URL credentials) from failed **Gate** excerpts.
 - **High-Signal Risk Radar**: Categorizes changed files into:
   - **SQL / Migrations / RLS** (`*.sql`, `supabase/`, `prisma/`)
   - **Env & Secrets** (`.env*`, `env.ts`, plus added/changed `process.env.*` / `NEXT_PUBLIC_*` / `EXPO_PUBLIC_*` keys in the diff)
@@ -53,7 +53,7 @@ When reviewing AI-written changes across 1–2 active coding threads:
 | Tool | When to Call | What It Returns |
 |---|---|---|
 | `inspect_diff_risk` | **Mid-task** (instant, <1s, zero command execution) | Active **Diff Scope** + **Risk Radar** (buckets, env keys, highlights, diffstat, Markdown) |
-| `collect_proof` | **Before handing work back** (supports `fast`, `staged`, `baseRef`, `only`, `skip`, `outPath`) | Full empirical **Review Packet** (pass/fail **Gate** table, trimmed failure excerpts, **Risk Radar**, and ready-to-paste `markdown`) |
+| `collect_proof` | **Before handing work back** (supports `fast`, `staged`, `baseRef`, `only`, `skip`, `timeoutMs`, `concurrency`, `outPath`) | Full empirical **Review Packet** (pass/fail **Gate** table, redacted & trimmed failure excerpts, **Risk Radar**, and ready-to-paste `markdown`) |
 
 ---
 
@@ -61,7 +61,7 @@ When reviewing AI-written changes across 1–2 active coding threads:
 
 ```bash
 # Run all detected Gates and print a 60-second Markdown Review Packet
-proof collect [--dir <path>] [--fast] [--staged] [--base <ref>] [--only a,b] [--skip a,b] [--out <file>] [--json]
+proof collect [--dir <path>] [--fast] [--staged] [--base <ref>] [--only a,b] [--skip a,b] [--timeout <ms>] [--concurrency <n>] [--out <file>] [--json]
 
 # Instant (<1s) Risk Radar without running commands
 proof risk [--dir <path>] [--staged] [--base <ref>] [--json]
@@ -105,11 +105,14 @@ Most repos need zero config. If a repo wants custom **Gates**, skips, or concurr
       "label": "Playwright E2E",
       "command": "npm",
       "args": ["run", "test:e2e"],
-      "heavy": true
+      "heavy": true,
+      "ifChanged": ["src/**", "tests/**"]
     }
   ]
 }
 ```
+
+Use optional `ifChanged` (array of simple glob/prefix patterns such as `["supabase/**", "*.sql"]`) on custom **Gates** to skip them automatically (`Skipped (no matching changed files)`) when the active **Diff Scope** has no matching changed paths.
 
 ---
 

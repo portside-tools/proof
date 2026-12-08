@@ -48,7 +48,13 @@ function commandExistsOnPath(bin: string): boolean {
   }
 }
 
-function detectPackageManager(rootDir: string): string {
+export function detectPackageManager(rootDir: string): string {
+  if (
+    existsSync(path.join(rootDir, 'bun.lock')) ||
+    existsSync(path.join(rootDir, 'bun.lockb'))
+  ) {
+    return 'bun';
+  }
   if (existsSync(path.join(rootDir, 'pnpm-lock.yaml'))) {
     return IS_WIN ? 'pnpm.cmd' : 'pnpm';
   }
@@ -263,6 +269,9 @@ export function discoverGates(rootDir: string): GateDefinition[] {
         args: custom.args ?? [],
         heavy: custom.heavy,
         timeoutMs: custom.timeoutMs,
+        ifChanged: Array.isArray(custom.ifChanged)
+          ? custom.ifChanged.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
+          : undefined,
       };
       const existingIndex = gates.findIndex((g) => g.id === custom.id);
       if (existingIndex >= 0) {
@@ -289,8 +298,81 @@ export function discoverGates(rootDir: string): GateDefinition[] {
   return deduped;
 }
 
+export function redactSecrets(text: string): string {
+  return text
+    .replace(/\b(postgres|postgresql|mysql|mongodb|redis):\/\/[^:\s]+:[^@\s]+@/gi, '$1://[REDACTED]@')
+    .replace(/\bBearer\s+[A-Za-z0-9._-]{20,}/g, 'Bearer [REDACTED]')
+    .replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, '[REDACTED]')
+    .replace(/\bsk_live_[A-Za-z0-9]+/g, '[REDACTED]')
+    .replace(/\bsk_test_[A-Za-z0-9]+/g, '[REDACTED]')
+    .replace(/\bghp_[A-Za-z0-9]{20,}/g, '[REDACTED]')
+    .replace(/\bgithub_pat_[A-Za-z0-9_]{20,}/g, '[REDACTED]');
+}
+
+function normalizeMatchPath(value: string): string {
+  return value.replace(/\\/g, '/').replace(/^\.\//, '');
+}
+
+function globPatternToRegExp(pattern: string): RegExp {
+  const normalized = normalizeMatchPath(pattern.trim());
+  const effective = normalized.endsWith('/') ? `${normalized}**` : normalized;
+  let regexStr = '^';
+  for (let i = 0; i < effective.length; i++) {
+    const ch = effective[i]!;
+    if (ch === '*') {
+      if (effective[i + 1] === '*') {
+        if (effective[i + 2] === '/') {
+          regexStr += '(?:.*/)?';
+          i += 2;
+        } else {
+          regexStr += '.*';
+          i += 1;
+        }
+      } else {
+        regexStr += '[^/]*';
+      }
+    } else if (ch === '?') {
+      regexStr += '[^/]';
+    } else if (ch === '/' && effective.slice(i) === '/**') {
+      regexStr += '(?:/.*)?';
+      i += 2;
+    } else {
+      regexStr += ch.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+    }
+  }
+  regexStr += '$';
+  return new RegExp(regexStr);
+}
+
+/**
+ * Checks whether any changed path matches at least one simple glob/prefix pattern.
+ * Patterns without a slash (e.g. `*.sql`) match against both full paths and basenames.
+ */
+export function matchesIfChanged(changedPaths: string[], patterns: string[]): boolean {
+  if (changedPaths.length === 0 || patterns.length === 0) return false;
+  const compiled = patterns
+    .map((p) => normalizeMatchPath(p.trim()))
+    .filter(Boolean)
+    .map((p) => ({
+      matchBasename: !p.includes('/'),
+      re: globPatternToRegExp(p),
+    }));
+
+  for (const rawPath of changedPaths) {
+    const filePath = normalizeMatchPath(rawPath);
+    const base = path.posix.basename(filePath);
+    for (const { matchBasename, re } of compiled) {
+      if (re.test(filePath) || (matchBasename && re.test(base))) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 export function trimExcerpt(raw: string, maxLines = MAX_EXCERPT_LINES): string {
-  const lines = raw
+  const redacted = redactSecrets(raw);
+  const lines = redacted
     .split(/\r?\n/)
     .map((line) => line.trimEnd())
     .filter((line) => line.trim().length > 0);

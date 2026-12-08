@@ -6,7 +6,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { parseCollectArgs, parseRiskArgs } from '../src/cli.js';
 import {
   appendRollingBuffer,
+  detectPackageManager,
   discoverGates,
+  matchesIfChanged,
+  redactSecrets,
   runSingleGate,
   trimExcerpt,
 } from '../src/gates.js';
@@ -369,5 +372,122 @@ describe('Security & hardening regressions', () => {
     });
     expect(md).toContain('\\`\\`\\`js');
     expect(md).not.toContain('```js');
+  });
+});
+
+describe('v0.3 features: redaction, ifChanged, Bun detection, CLI timeout/concurrency', () => {
+  it('redacts common secrets in failed gate excerpts via trimExcerpt and redactSecrets', () => {
+    const fakeJwt =
+      'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U';
+    const raw = [
+      'Stripe: sk_live_1234567890abcdef and sk_test_abcdef1234567890',
+      'GitHub: ghp_1234567890abcdefghij123456 and github_pat_11ABCDEF_0123456789abcdef',
+      'Header: Authorization: Bearer eyJhbGciOiJIUzI1NiJ9_supersecret_token_12345',
+      `JWT: ${fakeJwt}`,
+      'DB: postgres://admin:s3cr3tPass@db.example.com:5432/prod',
+      'Redis: redis://default:myredispass@cache.internal:6379/0',
+    ].join('\n');
+
+    const redacted = trimExcerpt(raw);
+    expect(redacted).not.toContain('sk_live_1234567890abcdef');
+    expect(redacted).not.toContain('sk_test_abcdef1234567890');
+    expect(redacted).not.toContain('ghp_1234567890abcdefghij123456');
+    expect(redacted).not.toContain('github_pat_11ABCDEF_0123456789abcdef');
+    expect(redacted).not.toContain('supersecret_token_12345');
+    expect(redacted).not.toContain(fakeJwt);
+    expect(redacted).not.toContain('s3cr3tPass');
+    expect(redacted).not.toContain('myredispass');
+    expect(redacted).toContain('[REDACTED]');
+    expect(redacted).toContain('postgres://[REDACTED]@db.example.com:5432/prod');
+    expect(redacted).toContain('redis://[REDACTED]@cache.internal:6379/0');
+    expect(redactSecrets('clean log line')).toBe('clean log line');
+  });
+
+  it('skips custom gates with ifChanged when no changed file matches and runs when matched', async () => {
+    const dir = makeTempDir();
+    initGitRepo(dir);
+    writeFileSync(path.join(dir, 'README.md'), '# init\n');
+    execFileSync('git', ['add', '.'], { cwd: dir, stdio: 'ignore' });
+    execFileSync('git', ['commit', '-m', 'init'], { cwd: dir, stdio: 'ignore' });
+
+    writeFileSync(
+      path.join(dir, '.proof.json'),
+      JSON.stringify({
+        gates: [
+          {
+            id: 'sql-only',
+            label: 'SQL Only Gate',
+            command: process.execPath,
+            args: ['-e', 'process.exit(0)'],
+            ifChanged: ['supabase/**', '*.sql'],
+          },
+          {
+            id: 'docs-only',
+            label: 'Docs Only Gate',
+            command: process.execPath,
+            args: ['-e', 'process.exit(0)'],
+            ifChanged: ['docs/**'],
+          },
+        ],
+      }),
+    );
+
+    // Only touch a README change -> neither sql-only nor docs-only matches
+    writeFileSync(path.join(dir, 'README.md'), '# updated\n');
+    const skippedPacket = await collectProof({ rootDir: dir });
+    const sqlSkipped = skippedPacket.gates.find((g) => g.id === 'sql-only');
+    const docsSkipped = skippedPacket.gates.find((g) => g.id === 'docs-only');
+    expect(sqlSkipped?.status).toBe('skipped');
+    expect(sqlSkipped?.summary).toBe('Skipped (no matching changed files)');
+    expect(docsSkipped?.status).toBe('skipped');
+    expect(docsSkipped?.summary).toBe('Skipped (no matching changed files)');
+
+    // Now add a matching SQL file under supabase/migrations
+    mkdirSync(path.join(dir, 'supabase', 'migrations'), { recursive: true });
+    writeFileSync(
+      path.join(dir, 'supabase', 'migrations', '0001_init.sql'),
+      'SELECT 1;\n',
+    );
+    const matchedPacket = await collectProof({ rootDir: dir, only: ['sql-only', 'docs-only'] });
+    const sqlRan = matchedPacket.gates.find((g) => g.id === 'sql-only');
+    const docsStillSkipped = matchedPacket.gates.find((g) => g.id === 'docs-only');
+    expect(sqlRan?.status).toBe('passed');
+    expect(docsStillSkipped?.status).toBe('skipped');
+
+    expect(matchesIfChanged(['nested/dir/schema.sql'], ['*.sql'])).toBe(true);
+    expect(matchesIfChanged(['src/app.ts'], ['*.sql'])).toBe(false);
+  });
+
+  it('detects bun package manager when bun.lock or bun.lockb exists', () => {
+    const bunLockDir = makeTempDir();
+    writeFileSync(path.join(bunLockDir, 'bun.lock'), '');
+    writeFileSync(
+      path.join(bunLockDir, 'package.json'),
+      JSON.stringify({ name: 'bun-app', scripts: { typecheck: 'tsc --noEmit', test: 'bun test' } }),
+    );
+    expect(detectPackageManager(bunLockDir)).toBe('bun');
+    const gates = discoverGates(bunLockDir);
+    expect(gates.find((g) => g.id === 'typecheck')?.command).toBe('bun');
+    expect(gates.find((g) => g.id === 'test')?.command).toBe('bun');
+
+    const bunLockbDir = makeTempDir();
+    writeFileSync(path.join(bunLockbDir, 'bun.lockb'), '');
+    expect(detectPackageManager(bunLockbDir)).toBe('bun');
+  });
+
+  it('parses --timeout and --concurrency CLI flags and rejects invalid values', () => {
+    expect(
+      parseCollectArgs(['--timeout', '45000', '--concurrency', '6', '--fast']),
+    ).toEqual({
+      fast: true,
+      staged: false,
+      timeoutMs: 45000,
+      concurrency: 6,
+      json: false,
+    });
+
+    expect(() => parseCollectArgs(['--timeout', '0'])).toThrow(/Invalid positive integer/);
+    expect(() => parseCollectArgs(['--timeout', 'abc'])).toThrow(/Invalid positive integer/);
+    expect(() => parseCollectArgs(['--concurrency', '-2'])).toThrow(/Invalid positive integer/);
   });
 });
