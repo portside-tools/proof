@@ -2,7 +2,7 @@
   <img src="assets/proof-pixel.svg" alt="proof" width="112" height="112" />
 </p>
 
-# proof Ã¢â‚¬â€ 60-Second Proof-of-Work & Review Packet for AI Coding Agents
+# proof — 60-Second Proof-of-Work & Review Packet for AI Coding Agents
 
 [![TypeScript](https://img.shields.io/badge/TypeScript-7.0-3178C6?style=flat&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D20-339933?style=flat&logo=node.js&logoColor=white)](https://nodejs.org/)
@@ -20,7 +20,7 @@ An agent-agnostic **CLI, MCP server, and Skill bundle** that replaces hand-writt
 
 ## Why It Exists
 
-When reviewing AI-written changes across 1Ã¢â‚¬â€œ2 active coding threads:
+When reviewing AI-written changes across 1–2 active coding threads:
 - Raw `git diff` is too noisy to tell in 60 seconds whether migrations, env vars, dependencies, or auth/RLS paths were touched.
 - Agents sometimes forget to run one check or summarize results loosely without empirical exit codes.
 - Running `typecheck`, `lint`, `test`, `anchor check`, and `pgcheck verify` one by one by hand slows every handoff.
@@ -81,9 +81,9 @@ Example `proof collect` output:
 | Anchor Drift (`anchor`) | **PASS** | 320ms | |
 | pgcheck Migrations & RLS (`pgcheck`) | **PASS** | 3.9s | |
 
-### Risk Radar Ã¢â‚¬â€ `working-tree`
+### Risk Radar — `working-tree`
 - **Diffstat:** 3 file(s), +64 / -8 (2 source, 1 test, ratio 0.5)
-- **Signal:** 1 SQL/RLS file(s) changed Ã¢â‚¬â€ verify migrations & policies.
+- **Signal:** 1 SQL/RLS file(s) changed — verify migrations & policies.
 - **SQL / Migrations / RLS:** `supabase/migrations/202612080001_add_notes.sql`
 ```
 
