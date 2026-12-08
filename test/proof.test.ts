@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { parseCollectArgs, parseRiskArgs } from '../src/cli.js';
+import { parseCollectArgs, parsePrArgs, parseRiskArgs } from '../src/cli.js';
 import {
   appendRollingBuffer,
   detectPackageManager,
@@ -19,7 +19,9 @@ import {
   collectProof,
   extractChangedEnvKeys,
   formatPacketMarkdown,
+  generatePrBody,
   inspectDiffRisk,
+  readRelaySummary,
 } from '../src/packet.js';
 import { resolveSafeOutPath } from '../src/server.js';
 
@@ -495,5 +497,149 @@ describe('v0.3 features: redaction, ifChanged, Bun detection, CLI timeout/concur
     expect(() => parseCollectArgs(['--timeout', '0'])).toThrow(/Invalid positive integer/);
     expect(() => parseCollectArgs(['--timeout', 'abc'])).toThrow(/Invalid positive integer/);
     expect(() => parseCollectArgs(['--concurrency', '-2'])).toThrow(/Invalid positive integer/);
+  });
+});
+
+describe('proof pr & generatePrBody with optional .relay/state.json', () => {
+  it('generates a PR body without .relay/state.json using Diff Scope summary fallback', async () => {
+    const dir = makeTempDir();
+    initGitRepo(dir);
+    writeFileSync(path.join(dir, 'README.md'), '# init\n');
+    execFileSync('git', ['add', '.'], { cwd: dir, stdio: 'ignore' });
+    execFileSync('git', ['commit', '-m', 'init'], { cwd: dir, stdio: 'ignore' });
+
+    writeFileSync(
+      path.join(dir, '.proof.json'),
+      JSON.stringify({
+        gates: [
+          {
+            id: 'quick-pass',
+            label: 'Quick Pass',
+            command: process.execPath,
+            args: ['-e', 'process.exit(0)'],
+          },
+        ],
+      }),
+    );
+    writeFileSync(path.join(dir, 'README.md'), '# updated\n');
+
+    expect(readRelaySummary(dir)).toBeNull();
+
+    const result = await generatePrBody({ rootDir: dir });
+    expect(result.ok).toBe(true);
+    expect(result.hasRelay).toBe(false);
+    expect(result.markdown).toContain('## Summary');
+    expect(result.markdown).toContain('Diff Scope.');
+    expect(result.markdown).toContain('## Verification');
+    expect(result.markdown).toContain('Quick Pass (`quick-pass`)');
+    expect(result.markdown).toContain('## Risk Radar');
+    expect(result.markdown).not.toContain('## Key Decisions');
+    expect(result.markdown).not.toContain('## Tasks');
+  });
+
+  it('enriches PR body with .relay/state.json summary, decisions, and tasks when present', async () => {
+    const dir = makeTempDir();
+    initGitRepo(dir);
+    writeFileSync(path.join(dir, 'README.md'), '# init\n');
+    execFileSync('git', ['add', '.'], { cwd: dir, stdio: 'ignore' });
+    execFileSync('git', ['commit', '-m', 'init'], { cwd: dir, stdio: 'ignore' });
+
+    writeFileSync(
+      path.join(dir, '.proof.json'),
+      JSON.stringify({
+        gates: [
+          {
+            id: 'unit',
+            label: 'Unit Tests',
+            command: process.execPath,
+            args: ['-e', 'process.exit(0)'],
+          },
+        ],
+      }),
+    );
+
+    mkdirSync(path.join(dir, '.relay'), { recursive: true });
+    writeFileSync(
+      path.join(dir, '.relay', 'state.json'),
+      JSON.stringify({
+        version: 1,
+        updatedAt: '2026-12-08T10:00:00.000Z',
+        current: {
+          summary: 'Implemented empirical PR body generator with optional relay enrichment.',
+          nextSteps: ['Open PR'],
+          blockers: [],
+          decisions: ['Keep relay integration best-effort with zero hard dependency.'],
+          savedAt: '2026-12-08T10:00:00.000Z',
+        },
+        tasks: [
+          {
+            id: 't1',
+            title: 'Create src/pr.ts',
+            status: 'done',
+            updatedAt: '2026-12-08T10:00:00.000Z',
+          },
+          {
+            id: 't2',
+            title: 'Follow up on docs',
+            status: 'in_progress',
+            updatedAt: '2026-12-08T10:00:00.000Z',
+          },
+          {
+            id: 't3',
+            title: 'Add follow-up benchmark',
+            status: 'open',
+            updatedAt: '2026-12-08T10:00:00.000Z',
+          },
+        ],
+        history: [],
+      }),
+    );
+
+    const result = await generatePrBody({ rootDir: dir, title: 'feat: add proof pr' });
+    expect(result.ok).toBe(true);
+    expect(result.hasRelay).toBe(true);
+    expect(result.markdown).toContain('# feat: add proof pr');
+    expect(result.markdown).toContain(
+      'Implemented empirical PR body generator with optional relay enrichment.',
+    );
+    expect(result.markdown).toContain('## Key Decisions');
+    expect(result.markdown).toContain(
+      '- Keep relay integration best-effort with zero hard dependency.',
+    );
+    expect(result.markdown).toContain('## Tasks');
+    expect(result.markdown).toContain('- [x] Create src/pr.ts');
+    expect(result.markdown).toContain('- [ ] Follow up on docs _(in_progress)_');
+    expect(result.markdown).toContain('- [ ] Add follow-up benchmark');
+  });
+
+  it('parses proof pr CLI flags cleanly', () => {
+    expect(
+      parsePrArgs([
+        '--dir',
+        './repo',
+        '--fast',
+        '--staged',
+        '--base',
+        'main',
+        '--only',
+        'typecheck,test',
+        '--skip',
+        'build',
+        '--out',
+        'pr.md',
+        '--json',
+      ]),
+    ).toEqual({
+      rootDir: './repo',
+      fast: true,
+      staged: true,
+      baseRef: 'main',
+      only: ['typecheck', 'test'],
+      skip: ['build'],
+      outPath: 'pr.md',
+      json: true,
+    });
+
+    expect(() => parsePrArgs(['--unknown-flag'])).toThrow(/Unknown flag for pr/);
   });
 });

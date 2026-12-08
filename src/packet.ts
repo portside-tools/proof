@@ -22,6 +22,14 @@ export {
   runGatesConcurrently,
   runSingleGate,
 } from './gates.js';
+export {
+  generatePrBody,
+  readRelaySummary,
+  type GeneratePrBodyOptions,
+  type PrBodyResult,
+  type RelaySummary,
+  type RelayTaskSummary,
+} from './pr.js';
 
 /**
  * Collects a full 60-second Review Packet: resolves Diff Scope + Risk Radar

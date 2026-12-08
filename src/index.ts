@@ -2,11 +2,12 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { parseCollectArgs, parseRiskArgs } from './cli.js';
+import { parseCollectArgs, parsePrArgs, parseRiskArgs } from './cli.js';
 import {
   collectProof,
   formatPacketMarkdown,
   formatRiskMarkdown,
+  generatePrBody,
   inspectDiffRisk,
 } from './packet.js';
 import { createProofServer } from './server.js';
@@ -19,7 +20,9 @@ Usage:
   proof collect [--dir <path>] [--fast] [--staged] [--base <ref>] [--only a,b] [--skip a,b] [--timeout <ms>] [--concurrency <n>] [--out <file>] [--json]
                           Run detected verification Gates and output a Review Packet
   proof risk [--dir <path>] [--staged] [--base <ref>] [--json]
-                          Inspect the active Diff Scope Risk Radar in <1s without running commands`;
+                          Inspect the active Diff Scope Risk Radar in <1s without running commands
+  proof pr [--dir <path>] [--fast] [--staged] [--base <ref>] [--only a,b] [--skip a,b] [--out <file>] [--json]
+                          Generate a ready-to-paste GitHub PR description with empirical Gates, Risk Radar, and optional .relay context`;
 
 async function main(): Promise<void> {
   const [, , command, ...args] = process.argv;
@@ -71,6 +74,37 @@ async function main(): Promise<void> {
       baseRef: parsed.baseRef,
     });
     console.log(parsed.json ? JSON.stringify(diff, null, 2) : formatRiskMarkdown(diff));
+    return;
+  }
+
+  if (command === 'pr') {
+    if (args.includes('--help') || args.includes('-h')) {
+      console.log(USAGE);
+      return;
+    }
+    const parsed = parsePrArgs(args);
+    const rootDir = parsed.rootDir ?? defaultRoot;
+    const result = await generatePrBody({
+      rootDir,
+      fast: parsed.fast,
+      staged: parsed.staged,
+      baseRef: parsed.baseRef,
+      only: parsed.only,
+      skip: parsed.skip,
+      timeoutMs: parsed.timeoutMs,
+      concurrency: parsed.concurrency,
+      title: parsed.title,
+    });
+    const output = parsed.json ? JSON.stringify(result, null, 2) : result.markdown;
+    if (parsed.outPath) {
+      const absOut = path.isAbsolute(parsed.outPath)
+        ? parsed.outPath
+        : path.resolve(rootDir, parsed.outPath);
+      mkdirSync(path.dirname(absOut), { recursive: true });
+      writeFileSync(absOut, `${output}\n`, 'utf8');
+    }
+    console.log(output);
+    process.exitCode = result.ok ? 0 : 1;
     return;
   }
 

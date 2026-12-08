@@ -7,6 +7,7 @@ import {
   collectProof,
   formatPacketMarkdown,
   formatRiskMarkdown,
+  generatePrBody,
   inspectDiffRisk,
 } from './packet.js';
 
@@ -176,6 +177,81 @@ export function createProofServer(defaultRoot = process.cwd()): McpServer {
             {
               type: 'text',
               text: JSON.stringify({ ...diff, markdown }, null, 2),
+            },
+          ],
+        };
+      } catch (err) {
+        return errorResult(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    'generate_pr_body',
+    {
+      title: 'Generate GitHub PR Body',
+      description:
+        'Generate a ready-to-paste GitHub PR description combining empirical verification Gates, Risk Radar, and optional .relay/state.json handoff context.',
+      inputSchema: {
+        rootDir: z
+          .string()
+          .optional()
+          .describe('Repository root directory (defaults to current working directory).'),
+        fast: z
+          .boolean()
+          .default(false)
+          .describe('Skip heavy gates (test, build) for rapid checks.'),
+        staged: z
+          .boolean()
+          .default(false)
+          .describe('Force Diff Scope to git staged changes (--cached).'),
+        baseRef: z
+          .string()
+          .optional()
+          .describe('Optional git base ref for branch Diff Scope (e.g. "main").'),
+        only: z
+          .array(z.string())
+          .optional()
+          .describe('Optional allowlist of Gate IDs to run (e.g. ["typecheck", "anchor"]).'),
+        skip: z
+          .array(z.string())
+          .optional()
+          .describe('Optional Gate IDs to skip.'),
+        title: z
+          .string()
+          .optional()
+          .describe('Optional top-level Markdown title for the PR description.'),
+        outPath: z
+          .string()
+          .optional()
+          .describe('Optional file path inside repository root to write the Markdown PR body.'),
+      },
+    },
+    async ({ rootDir, fast, staged, baseRef, only, skip, title, outPath }) => {
+      try {
+        const root = rootDir ?? defaultRoot;
+        assertRootExists(root);
+        const result = await generatePrBody({
+          rootDir: root,
+          fast,
+          staged,
+          baseRef,
+          only,
+          skip,
+          title,
+        });
+
+        if (outPath) {
+          const absOut = resolveSafeOutPath(root, outPath);
+          mkdirSync(path.dirname(absOut), { recursive: true });
+          writeFileSync(absOut, `${result.markdown}\n`, 'utf8');
+        }
+
+        return {
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify(result, null, 2),
             },
           ],
         };

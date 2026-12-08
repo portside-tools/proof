@@ -18,6 +18,20 @@ export interface ParsedRiskArgs {
   json: boolean;
 }
 
+export interface ParsedPrArgs {
+  rootDir?: string;
+  fast: boolean;
+  staged: boolean;
+  baseRef?: string;
+  only?: string[];
+  skip?: string[];
+  timeoutMs?: number;
+  concurrency?: number;
+  title?: string;
+  outPath?: string;
+  json: boolean;
+}
+
 function takeValue(args: string[], index: number, flag: string): string {
   const val = args[index + 1];
   if (!val || val.startsWith('--')) {
@@ -108,6 +122,53 @@ export function parseRiskArgs(args: string[]): ParsedRiskArgs {
       parsed.json = true;
     } else {
       throw new Error(`Unknown flag for risk: ${arg}`);
+    }
+  }
+
+  return parsed;
+}
+
+export function parsePrArgs(args: string[]): ParsedPrArgs {
+  const parsed: ParsedPrArgs = {
+    fast: false,
+    staged: false,
+    json: false,
+  };
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--dir' || arg === '--root') {
+      parsed.rootDir = takeValue(args, i, arg);
+      i++;
+    } else if (arg === '--fast') {
+      parsed.fast = true;
+    } else if (arg === '--staged') {
+      parsed.staged = true;
+    } else if (arg === '--base') {
+      parsed.baseRef = takeValue(args, i, arg);
+      i++;
+    } else if (arg === '--only') {
+      parsed.only = splitCsv(takeValue(args, i, arg));
+      i++;
+    } else if (arg === '--skip') {
+      parsed.skip = splitCsv(takeValue(args, i, arg));
+      i++;
+    } else if (arg === '--timeout') {
+      parsed.timeoutMs = parsePositiveInt(takeValue(args, i, arg), arg);
+      i++;
+    } else if (arg === '--concurrency') {
+      parsed.concurrency = parsePositiveInt(takeValue(args, i, arg), arg);
+      i++;
+    } else if (arg === '--title') {
+      parsed.title = takeValue(args, i, arg);
+      i++;
+    } else if (arg === '--out') {
+      parsed.outPath = takeValue(args, i, arg);
+      i++;
+    } else if (arg === '--json') {
+      parsed.json = true;
+    } else {
+      throw new Error(`Unknown flag for pr: ${arg}`);
     }
   }
 

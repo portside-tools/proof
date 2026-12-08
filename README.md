@@ -54,6 +54,7 @@ When reviewing AI-written changes across 1–2 active coding threads:
 |---|---|---|
 | `inspect_diff_risk` | **Mid-task** (instant, <1s, zero command execution) | Active **Diff Scope** + **Risk Radar** (buckets, env keys, highlights, diffstat, Markdown) |
 | `collect_proof` | **Before handing work back** (supports `fast`, `staged`, `baseRef`, `only`, `skip`, `timeoutMs`, `concurrency`, `outPath`) | Full empirical **Review Packet** (pass/fail **Gate** table, redacted & trimmed failure excerpts, **Risk Radar**, and ready-to-paste `markdown`) |
+| `generate_pr_body` | **When opening a pull request** (supports `fast`, `staged`, `baseRef`, `only`, `skip`, `title`, `outPath`) | Ready-to-paste GitHub PR description combining empirical **Gate** results, **Risk Radar**, and optional `.relay/state.json` summary, key decisions, and tasks |
 
 ---
 
@@ -65,6 +66,9 @@ proof collect [--dir <path>] [--fast] [--staged] [--base <ref>] [--only a,b] [--
 
 # Instant (<1s) Risk Radar without running commands
 proof risk [--dir <path>] [--staged] [--base <ref>] [--json]
+
+# Generate a ready-to-paste GitHub PR description (auto-enriched with .relay/state.json if present)
+proof pr [--dir <path>] [--fast] [--staged] [--base <ref>] [--only a,b] [--skip a,b] [--out <file>] [--json]
 
 # Start the MCP server over stdio
 proof mcp
@@ -167,5 +171,5 @@ Before reporting a coding task complete:
 1. **Git Diff Resolver** (`src/git.ts`): Resolves smart **Diff Scope** (`working-tree`, `staged`, or `branch`) and collects `--name-status`, `--numstat`, untracked files, and unified patch text.
 2. **Risk Radar Engine** (`src/risk.ts`): Categorizes changed files into risk buckets, extracts changed env keys from added lines, and calculates test-to-source ratios.
 3. **Gate Discovery & Runner** (`src/gates.ts`): Auto-detects Node/Anchor/pgcheck/envguard/Python/**`.proof.json`** **Gates** and executes them concurrently with timeouts and trimmed excerpts.
-4. **Packet Assembler** (`src/packet.ts`): Combines **Gate** results + **Risk Radar** into structured JSON and 60-second Markdown.
-5. **CLI & MCP Server** (`src/cli.ts`, `src/server.ts`, `src/index.ts`, `skills/proof/SKILL.md`): Exposes `collect_proof` and `inspect_diff_risk` over stdio MCP and `proof collect` / `proof risk` on the CLI.
+4. **Packet & PR Assembler** (`src/packet.ts`, `src/pr.ts`): Combines **Gate** results, **Risk Radar**, and optional `.relay/state.json` context into structured JSON, 60-second Markdown, and GitHub PR descriptions.
+5. **CLI & MCP Server** (`src/cli.ts`, `src/server.ts`, `src/index.ts`, `skills/proof/SKILL.md`): Exposes `collect_proof`, `inspect_diff_risk`, and `generate_pr_body` over stdio MCP and `proof collect` / `proof risk` / `proof pr` on the CLI.

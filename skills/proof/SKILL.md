@@ -19,3 +19,7 @@ Use `proof`'s MCP tools to replace hand-written "tests passed" claims with an em
 - Failed **Gate** excerpts automatically redact common secrets (API keys, GitHub tokens, Bearer tokens, JWTs, and database URL credentials) before returning or writing output.
 - Fix any failing **Gate** (`typecheck`, `lint`, `test`, `build`, `anchor`, `pgcheck`, `envguard`) before reporting completion.
 - Include the compact `markdown` **Review Packet** table and any **Risk Radar** signals in your final response so the developer can review in 60 seconds.
+
+## 3. Opening a PR — Generate PR Body
+
+- Call `generate_pr_body` (or run `proof pr`) to build a ready-to-paste GitHub PR description combining the empirical **Gate** verification table, **Risk Radar**, and optional `.relay/state.json` summary, key decisions, and tasks.
