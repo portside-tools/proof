@@ -1,0 +1,46 @@
+{
+  "name": "@saksia/proof",
+  "version": "0.1.0",
+  "description": "60-second Proof-of-Work and Review Packet CLI, MCP server, and Skill for AI coding agents.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/BinongoIsrael/proof.git"
+  },
+  "type": "module",
+  "main": "./dist/packet.js",
+  "types": "./dist/packet.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/packet.d.ts",
+      "import": "./dist/packet.js"
+    }
+  },
+  "bin": {
+    "proof": "./dist/index.js"
+  },
+  "files": [
+    "dist",
+    "skills",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "prepublishOnly": "npm run typecheck && npm run build && npm test"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}
