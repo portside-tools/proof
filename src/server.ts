@@ -1,5 +1,6 @@
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import {
@@ -8,6 +9,31 @@ import {
   formatRiskMarkdown,
   inspectDiffRisk,
 } from './packet.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+function readPackageVersion(): string {
+  try {
+    const pkgPath = path.resolve(__dirname, '..', 'package.json');
+    const parsed = JSON.parse(readFileSync(pkgPath, 'utf8')) as { version?: unknown };
+    return typeof parsed.version === 'string' && parsed.version.trim()
+      ? parsed.version.trim()
+      : '0.1.0';
+  } catch {
+    return '0.1.0';
+  }
+}
+
+export function resolveSafeOutPath(rootDir: string, outPath: string): string {
+  const resolvedRoot = path.resolve(rootDir);
+  const resolvedOut = path.resolve(resolvedRoot, outPath);
+  const rel = path.relative(resolvedRoot, resolvedOut);
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+    throw new Error(`outPath must resolve inside repository root: ${outPath}`);
+  }
+  return resolvedOut;
+}
 
 function assertRootExists(rootDir: string): void {
   if (!existsSync(rootDir)) {
@@ -29,7 +55,7 @@ function errorResult(err: unknown) {
 export function createProofServer(defaultRoot = process.cwd()): McpServer {
   const server = new McpServer({
     name: 'proof',
-    version: '0.1.0',
+    version: readPackageVersion(),
   });
 
   server.registerTool(
@@ -84,7 +110,7 @@ export function createProofServer(defaultRoot = process.cwd()): McpServer {
         const markdown = formatPacketMarkdown(packet);
 
         if (outPath) {
-          const absOut = path.isAbsolute(outPath) ? outPath : path.resolve(root, outPath);
+          const absOut = resolveSafeOutPath(root, outPath);
           mkdirSync(path.dirname(absOut), { recursive: true });
           writeFileSync(absOut, `${markdown}\n`, 'utf8');
         }

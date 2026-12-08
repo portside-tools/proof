@@ -176,7 +176,7 @@ export function formatPacketMarkdown(packet: ReviewPacket): string {
     lines.push(`#### Failure: ${g.label} (\`${g.commandLine}\`)`);
     if (g.excerpt) {
       lines.push('```text');
-      lines.push(g.excerpt);
+      lines.push(g.excerpt.replace(/```/g, '\\`\\`\\`'));
       lines.push('```');
     }
   }

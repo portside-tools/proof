@@ -6,8 +6,27 @@ import type { GateDefinition, GateResult, ProofConfigFile } from './types.js';
 const DEFAULT_TIMEOUT_MS = 120_000;
 const DEFAULT_CONCURRENCY = 3;
 const MAX_EXCERPT_LINES = 25;
+const MAX_OUTPUT_CHARS = 64 * 1024;
+const DEFAULT_NPM_TEST_PLACEHOLDER_RE =
+  /^echo\s+["']Error:\s*no test specified["']\s*&&\s*exit\s+1$/i;
 
 const IS_WIN = process.platform === 'win32';
+
+export function escapeCmdArg(arg: string): string {
+  if (arg.length === 0) return '""';
+  const needsQuotes = /[\s"]/.test(arg);
+  if (!needsQuotes) {
+    return arg.replace(/([%^|&<>()])/g, '^$1');
+  }
+  const escaped = arg.replace(/"/g, '\\"').replace(/%/g, '"^%"');
+  return `"${escaped}"`;
+}
+
+export function appendRollingBuffer(current: string, chunk: string, maxChars = MAX_OUTPUT_CHARS): string {
+  const next = current + chunk;
+  if (next.length <= maxChars) return next;
+  return next.slice(next.length - maxChars);
+}
 
 function readJsonSafe<T>(filePath: string): T | null {
   if (!existsSync(filePath)) return null;
@@ -43,6 +62,18 @@ function resolveSiblingOrPathTool(
   rootDir: string,
   toolName: 'anchor' | 'pgcheck' | 'envguard',
 ): { command: string; argsPrefix: string[] } | null {
+  const localJsEntry = path.join(
+    rootDir,
+    'node_modules',
+    '@saksia',
+    toolName,
+    'dist',
+    'index.js',
+  );
+  if (existsSync(localJsEntry)) {
+    return { command: process.execPath, argsPrefix: [localJsEntry] };
+  }
+
   const localBin = path.join(
     rootDir,
     'node_modules',
@@ -114,7 +145,10 @@ export function discoverGates(rootDir: string): GateDefinition[] {
         args: ['run', 'check'],
       });
     }
-    if (typeof scripts.test === 'string') {
+    if (
+      typeof scripts.test === 'string' &&
+      !DEFAULT_NPM_TEST_PLACEHOLDER_RE.test(scripts.test.trim())
+    ) {
       gates.push({
         id: 'test',
         label: 'Tests',
@@ -217,11 +251,11 @@ export function discoverGates(rootDir: string): GateDefinition[] {
     }
   }
 
-  // 6. Custom gates from optional .proof.json
+  // 6. Custom gates from optional .proof.json (override built-in gates with same id)
   if (Array.isArray(config.gates)) {
     for (const custom of config.gates) {
       if (!custom.id || !custom.command) continue;
-      gates.push({
+      const customGate: GateDefinition = {
         id: custom.id,
         label: custom.label ?? custom.id,
         kind: 'custom',
@@ -229,11 +263,30 @@ export function discoverGates(rootDir: string): GateDefinition[] {
         args: custom.args ?? [],
         heavy: custom.heavy,
         timeoutMs: custom.timeoutMs,
-      });
+      };
+      const existingIndex = gates.findIndex((g) => g.id === custom.id);
+      if (existingIndex >= 0) {
+        gates[existingIndex] = customGate;
+      } else {
+        gates.push(customGate);
+      }
     }
   }
 
-  return gates;
+  // Deduplicate by id (last definition wins while preserving first-seen position)
+  const deduped: GateDefinition[] = [];
+  const seenIds = new Map<string, number>();
+  for (const gate of gates) {
+    const existing = seenIds.get(gate.id);
+    if (existing !== undefined) {
+      deduped[existing] = gate;
+    } else {
+      seenIds.set(gate.id, deduped.length);
+      deduped.push(gate);
+    }
+  }
+
+  return deduped;
 }
 
 export function trimExcerpt(raw: string, maxLines = MAX_EXCERPT_LINES): string {
@@ -259,7 +312,14 @@ export function runSingleGate(
   return new Promise((resolve) => {
     const useCmdWrapper = IS_WIN && /\.(cmd|bat)$/i.test(gate.command);
     const spawnCmd = useCmdWrapper ? 'cmd.exe' : gate.command;
-    const spawnArgs = useCmdWrapper ? ['/d', '/s', '/c', gate.command, ...gate.args] : gate.args;
+    const spawnArgs = useCmdWrapper
+      ? [
+          '/d',
+          '/s',
+          '/c',
+          `"${[escapeCmdArg(gate.command), ...gate.args.map(escapeCmdArg)].join(' ')}"`,
+        ]
+      : gate.args;
 
     let output = '';
     let settled = false;
@@ -268,30 +328,61 @@ export function runSingleGate(
       cwd: gate.cwd ?? rootDir,
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
+      windowsVerbatimArguments: useCmdWrapper,
+      detached: !IS_WIN,
     });
 
     const timer = setTimeout(() => {
       if (settled) return;
       settled = true;
-      child.kill();
-      resolve({
-        id: gate.id,
-        label: gate.label,
-        kind: gate.kind,
-        status: 'timeout',
-        commandLine,
-        exitCode: null,
-        durationMs: Date.now() - start,
-        summary: `Timed out after ${Math.round(timeoutMs / 1000)}s`,
-        excerpt: trimExcerpt(output),
-      });
+      const finishTimeout = () => {
+        resolve({
+          id: gate.id,
+          label: gate.label,
+          kind: gate.kind,
+          status: 'timeout',
+          commandLine,
+          exitCode: null,
+          durationMs: Date.now() - start,
+          summary: `Timed out after ${Math.round(timeoutMs / 1000)}s`,
+          excerpt: trimExcerpt(output),
+        });
+      };
+
+      if (IS_WIN && child.pid) {
+        const killer = spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
+          stdio: 'ignore',
+          windowsHide: true,
+        });
+        let done = false;
+        const doneOnce = () => {
+          if (done) return;
+          done = true;
+          finishTimeout();
+        };
+        killer.once('close', doneOnce);
+        killer.once('error', () => {
+          child.kill();
+          doneOnce();
+        });
+      } else if (!IS_WIN && child.pid) {
+        try {
+          process.kill(-child.pid, 'SIGKILL');
+        } catch {
+          child.kill('SIGKILL');
+        }
+        finishTimeout();
+      } else {
+        child.kill();
+        finishTimeout();
+      }
     }, timeoutMs);
 
     child.stdout?.on('data', (chunk: Buffer) => {
-      output += chunk.toString('utf8');
+      output = appendRollingBuffer(output, chunk.toString('utf8'));
     });
     child.stderr?.on('data', (chunk: Buffer) => {
-      output += chunk.toString('utf8');
+      output = appendRollingBuffer(output, chunk.toString('utf8'));
     });
 
     child.on('error', (err: NodeJS.ErrnoException) => {

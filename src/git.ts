@@ -1,7 +1,20 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import type { ChangedFile, DiffScopeMode } from './types.js';
+
+const MAX_UNTRACKED_BYTES = 256 * 1024;
+const LOCKFILE_EXCLUDES = [
+  ':(exclude)package-lock.json',
+  ':(exclude)pnpm-lock.yaml',
+  ':(exclude)yarn.lock',
+];
+
+export function validateBaseRef(ref: string): void {
+  if (!ref || ref.startsWith('-') || /[\s\x00-\x1f\x7f]/.test(ref)) {
+    throw new Error(`Invalid git baseRef: "${ref}"`);
+  }
+}
 
 export interface GitDiffSnapshot {
   scope: DiffScopeMode;
@@ -42,7 +55,23 @@ function parseNameStatus(output: string): Map<string, string> {
   return map;
 }
 
-function parseNumstat(output: string): Map<string, { additions: number; deletions: number }> {
+export function normalizeNumstatPath(rawPath: string): string {
+  const normalized = rawPath.replace(/\\/g, '/');
+  if (normalized.includes('{') && normalized.includes(' => ')) {
+    const replaced = normalized
+      .replace(/\{[^{}]* => ([^{}]*)\}/g, '$1')
+      .replace(/\/+/g, '/')
+      .replace(/^\//, '');
+    return replaced;
+  }
+  if (normalized.includes(' => ')) {
+    const idx = normalized.lastIndexOf(' => ');
+    return normalized.slice(idx + 4);
+  }
+  return normalized;
+}
+
+export function parseNumstat(output: string): Map<string, { additions: number; deletions: number }> {
   const map = new Map<string, { additions: number; deletions: number }>();
   for (const rawLine of output.split(/\r?\n/)) {
     const line = rawLine.trim();
@@ -51,20 +80,10 @@ function parseNumstat(output: string): Map<string, { additions: number; deletion
     if (parts.length < 3) continue;
     const additions = parts[0] === '-' ? 0 : Number.parseInt(parts[0] ?? '0', 10) || 0;
     const deletions = parts[1] === '-' ? 0 : Number.parseInt(parts[1] ?? '0', 10) || 0;
-    const filePath = parts.slice(2).join('\t').replace(/\\/g, '/');
+    const filePath = normalizeNumstatPath(parts.slice(2).join('\t'));
     map.set(filePath, { additions, deletions });
   }
   return map;
-}
-
-function countLinesSafe(filePath: string): number {
-  try {
-    const content = readFileSync(filePath, 'utf8');
-    if (!content) return 0;
-    return content.split(/\r?\n/).length;
-  } catch {
-    return 0;
-  }
 }
 
 function resolveDefaultBaseRef(rootDir: string): string | undefined {
@@ -99,11 +118,12 @@ export function collectGitDiff(
 
   if (options.staged) {
     scope = 'staged';
-  } else if (options.baseRef) {
+  } else if (options.baseRef !== undefined) {
+    validateBaseRef(options.baseRef);
     scope = 'branch';
     baseRef = options.baseRef;
   } else {
-    const porcelain = runGit(rootDir, ['status', '--porcelain']) ?? '';
+    const porcelain = runGit(rootDir, ['-c', 'core.quotepath=false', 'status', '--porcelain']) ?? '';
     if (porcelain.trim().length > 0 || !hasHead) {
       scope = 'working-tree';
     } else {
@@ -114,16 +134,19 @@ export function collectGitDiff(
 
   let diffArgs: string[];
   if (scope === 'staged') {
-    diffArgs = ['diff', '--cached'];
+    diffArgs = ['-c', 'core.quotepath=false', 'diff', '--cached'];
   } else if (scope === 'branch' && baseRef) {
-    diffArgs = ['diff', `${baseRef}...HEAD`];
+    diffArgs = ['-c', 'core.quotepath=false', 'diff', `${baseRef}...HEAD`];
   } else {
-    diffArgs = hasHead ? ['diff', 'HEAD'] : ['diff'];
+    diffArgs = hasHead
+      ? ['-c', 'core.quotepath=false', 'diff', 'HEAD']
+      : ['-c', 'core.quotepath=false', 'diff'];
   }
 
-  const nameStatusOut = runGit(rootDir, [...diffArgs, '--name-status']) ?? '';
-  const numstatOut = runGit(rootDir, [...diffArgs, '--numstat']) ?? '';
-  let patch = runGit(rootDir, [...diffArgs, '--unified=0']) ?? '';
+  const nameStatusOut = runGit(rootDir, [...diffArgs, '--name-status', '--']) ?? '';
+  const numstatOut = runGit(rootDir, [...diffArgs, '--numstat', '--']) ?? '';
+  let patch =
+    runGit(rootDir, [...diffArgs, '--unified=0', '--', '.', ...LOCKFILE_EXCLUDES]) ?? '';
 
   const statusMap = parseNameStatus(nameStatusOut);
   const numstatMap = parseNumstat(numstatOut);
@@ -144,25 +167,37 @@ export function collectGitDiff(
 
   // Include untracked files in working-tree scope so brand-new files appear in Risk Radar.
   if (scope === 'working-tree') {
-    const untrackedOut = runGit(rootDir, ['ls-files', '--others', '--exclude-standard']) ?? '';
+    const untrackedOut =
+      runGit(rootDir, ['-c', 'core.quotepath=false', 'ls-files', '--others', '--exclude-standard']) ??
+      '';
     for (const rawLine of untrackedOut.split(/\r?\n/)) {
       const rel = rawLine.trim().replace(/\\/g, '/');
       if (!rel || seen.has(rel)) continue;
       const abs = path.join(rootDir, rel);
-      const additions = existsSync(abs) ? countLinesSafe(abs) : 0;
+      let additions = 0;
+      let text: string | null = null;
+      if (existsSync(abs)) {
+        try {
+          const st = statSync(abs);
+          if (st.isFile() && st.size <= MAX_UNTRACKED_BYTES) {
+            const buf = readFileSync(abs);
+            if (buf.length <= MAX_UNTRACKED_BYTES && !buf.includes(0)) {
+              text = buf.toString('utf8');
+              additions = text ? text.split(/\r?\n/).length : 0;
+            }
+          }
+        } catch {
+          // Ignore unreadable files
+        }
+      }
       files.push({ path: rel, status: '??', additions, deletions: 0 });
       seen.add(rel);
-      if (existsSync(abs) && additions <= 400) {
-        try {
-          const text = readFileSync(abs, 'utf8');
-          const synthetic = text
-            .split(/\r?\n/)
-            .map((line) => `+${line}`)
-            .join('\n');
-          patch += `\n+++ b/${rel}\n${synthetic}\n`;
-        } catch {
-          // Ignore binary/unreadable files
-        }
+      if (text !== null && additions <= 400) {
+        const synthetic = text
+          .split(/\r?\n/)
+          .map((line) => `+${line}`)
+          .join('\n');
+        patch += `\n+++ b/${rel}\n${synthetic}\n`;
       }
     }
   }
