@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.4.1] - 2026-12-12
+
+### Features
+
+- implement v0.4.1 issues (#4-#10) (#12)
+- compact MCP responses and tighten gate auto-detection (#3)
+- add test typechecking, Node 20/22 CI matrix, and anchor gate tests (#2)
+
+### Bug Fixes
+
+- apply 0.4.x fixes, backfill changelog, and use CHANGELOG.md in release workflow
+
 ## [0.4.0] - 2026-12-08
 
 ### Features
@@ -54,3 +66,5 @@ All notable changes to this project will be documented in this file.
 - **Review Packet Formatter (`src/packet.ts`)**: Combined **Gate** results and **Risk Radar** into structured JSON (`collectProof`, `inspectDiffRisk`) and 60-second Markdown (`formatPacketMarkdown`, `formatRiskMarkdown`).
 - **CLI & Stdio MCP Server (`src/cli.ts`, `src/index.ts`, `src/server.ts`)**: Implemented `proof collect`, `proof risk`, and `proof mcp` CLI commands, plus `collect_proof` and `inspect_diff_risk` MCP tools over stdio.
 - **Agent Skill, Tests, CI & Governance**: Added `skills/proof/SKILL.md`, Vitest suite (`test/proof.test.ts`), Anchor governance (`GLOSSARY.md`, `.anchor/invariants.md`, ADR `0001`), and `.github/workflows/ci.yml`.
+
+[0.4.1]: https://github.com/portside-tools/proof/compare/v0.4.0...v0.4.1
