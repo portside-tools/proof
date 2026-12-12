@@ -179,6 +179,62 @@ describe('Gate auto-detection & Review Packet execution', () => {
     expect(nodeGates.map((g) => g.id)).toEqual(['envguard']);
   });
 
+  it('auto-detects anchor when GLOSSARY.md or .anchor/invariants.md exists and skips gracefully if missing', async () => {
+    const glossaryDir = makeTempDir();
+    writeFileSync(path.join(glossaryDir, 'GLOSSARY.md'), '# Glossary\n');
+    const glossaryGates = discoverGates(glossaryDir);
+    expect(glossaryGates.map((g) => g.id)).toEqual(['anchor']);
+    expect(glossaryGates[0]).toMatchObject({
+      id: 'anchor',
+      label: 'Anchor Drift',
+      kind: 'anchor',
+      optional: true,
+    });
+    expect(glossaryGates[0]?.args.at(-1)).toBe('check');
+
+    const missingResult = await runSingleGate(
+      {
+        id: 'anchor',
+        label: 'Anchor Drift',
+        kind: 'anchor',
+        command: 'nonexistent-anchor-binary-for-test',
+        args: ['check'],
+        optional: true,
+      },
+      glossaryDir,
+      5000,
+    );
+    expect(missingResult.status).toBe('skipped');
+
+    const invariantsDir = makeTempDir();
+    mkdirSync(path.join(invariantsDir, '.anchor'), { recursive: true });
+    writeFileSync(path.join(invariantsDir, '.anchor', 'invariants.md'), '# Invariants\n');
+    const localAnchorEntry = path.join(
+      invariantsDir,
+      'node_modules',
+      '@saksia',
+      'anchor',
+      'dist',
+      'index.js',
+    );
+    mkdirSync(path.dirname(localAnchorEntry), { recursive: true });
+    writeFileSync(localAnchorEntry, 'process.exit(0);\n');
+
+    const invariantsGates = discoverGates(invariantsDir);
+    expect(invariantsGates.map((g) => g.id)).toEqual(['anchor']);
+    expect(invariantsGates[0]).toMatchObject({
+      id: 'anchor',
+      label: 'Anchor Drift',
+      kind: 'anchor',
+      command: process.execPath,
+      args: [localAnchorEntry, 'check'],
+      optional: true,
+    });
+
+    const installedResult = await runSingleGate(invariantsGates[0]!, invariantsDir, 5000);
+    expect(installedResult.status).toBe('passed');
+  });
+
   it('runs passing and failing custom gates and skips heavy gates in fast mode', async () => {
     const dir = makeTempDir();
     writeFileSync(
