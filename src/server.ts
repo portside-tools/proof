@@ -6,7 +6,6 @@ import { z } from 'zod';
 import {
   collectProof,
   formatPacketMarkdown,
-  formatRiskMarkdown,
   generatePrBody,
   inspectDiffRisk,
 } from './packet.js';
@@ -138,9 +137,8 @@ export function createProofServer(defaultRoot = process.cwd()): McpServer {
           timeoutMs,
           concurrency,
         });
-        const markdown = formatPacketMarkdown(packet);
-
         if (outPath) {
+          const markdown = formatPacketMarkdown(packet);
           const absOut = resolveSafeOutPath(root, outPath);
           mkdirSync(path.dirname(absOut), { recursive: true });
           writeFileSync(absOut, `${markdown}\n`, 'utf8');
@@ -150,7 +148,7 @@ export function createProofServer(defaultRoot = process.cwd()): McpServer {
           content: [
             {
               type: 'text',
-              text: JSON.stringify({ ...packet, markdown }, null, 2),
+              text: JSON.stringify(packet),
             },
           ],
         };
@@ -186,13 +184,12 @@ export function createProofServer(defaultRoot = process.cwd()): McpServer {
         const root = rootDir ?? defaultRoot;
         assertRootExists(root);
         const diff = inspectDiffRisk(root, { staged, baseRef });
-        const markdown = formatRiskMarkdown(diff);
 
         return {
           content: [
             {
               type: 'text',
-              text: JSON.stringify({ ...diff, markdown }, null, 2),
+              text: JSON.stringify(diff),
             },
           ],
         };
@@ -281,7 +278,7 @@ export function createProofServer(defaultRoot = process.cwd()): McpServer {
           content: [
             {
               type: 'text',
-              text: JSON.stringify(result, null, 2),
+              text: result.markdown,
             },
           ],
         };
