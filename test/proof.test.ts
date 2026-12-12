@@ -1,16 +1,18 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parseCollectArgs, parsePrArgs, parseRiskArgs } from '../src/cli.js';
 import {
   appendRollingBuffer,
+  clampPositiveMs,
   detectPackageManager,
   discoverGates,
   matchesIfChanged,
   redactSecrets,
   runSingleGate,
+  shouldUseWinCmdWrapper,
   trimExcerpt,
 } from '../src/gates.js';
 import { collectGitDiff, parseNumstat } from '../src/git.js';
@@ -641,5 +643,75 @@ describe('proof pr & generatePrBody with optional .relay/state.json', () => {
     });
 
     expect(() => parsePrArgs(['--unknown-flag'])).toThrow(/Unknown flag for pr/);
+  });
+
+  it('parses --title, --timeout, and --concurrency for proof pr', () => {
+    expect(
+      parsePrArgs(['--title', 'feat: release', '--timeout', '5000', '--concurrency', '2']),
+    ).toEqual({
+      fast: false,
+      staged: false,
+      json: false,
+      title: 'feat: release',
+      timeoutMs: 5000,
+      concurrency: 2,
+    });
+  });
+});
+
+describe('v0.4.x bug fixes', () => {
+  it('throws when explicit baseRef does not exist in git repo', () => {
+    const dir = makeTempDir();
+    initGitRepo(dir);
+    writeFileSync(path.join(dir, 'README.md'), 'hello\n');
+    execFileSync('git', ['add', '.'], { cwd: dir, stdio: 'ignore' });
+    execFileSync('git', ['commit', '-m', 'init'], { cwd: dir, stdio: 'ignore' });
+
+    expect(() => collectGitDiff(dir, { baseRef: 'nonexistent-branch-ref' })).toThrow(
+      /Git baseRef does not exist/,
+    );
+  });
+
+  it('clamps non-positive timeoutMs values and detects Windows cmd runners', () => {
+    expect(clampPositiveMs(0, 120_000)).toBe(120_000);
+    expect(clampPositiveMs(-50, 120_000)).toBe(120_000);
+    expect(clampPositiveMs(Number.NaN, 120_000)).toBe(120_000);
+    expect(clampPositiveMs(5000.8, 120_000)).toBe(5000);
+
+    const dir = makeTempDir();
+    writeFileSync(
+      path.join(dir, '.proof.json'),
+      JSON.stringify({
+        gates: [{ id: 'custom', command: 'npm', args: ['--version'], timeoutMs: 0 }],
+      }),
+    );
+    const gates = discoverGates(dir);
+    const custom = gates.find((g) => g.id === 'custom');
+    expect(custom?.timeoutMs).toBeUndefined();
+
+    if (process.platform === 'win32') {
+      expect(shouldUseWinCmdWrapper('npm')).toBe(true);
+      expect(shouldUseWinCmdWrapper('npx')).toBe(true);
+      expect(shouldUseWinCmdWrapper('pnpm')).toBe(true);
+      expect(shouldUseWinCmdWrapper('yarn')).toBe(true);
+      expect(shouldUseWinCmdWrapper('bun')).toBe(true);
+    }
+  });
+
+  it('rejects outPath escaping rootDir via directory symlink', () => {
+    const root = makeTempDir();
+    const outside = makeTempDir();
+    const linkPath = path.join(root, 'escape-link');
+    symlinkSync(outside, linkPath, process.platform === 'win32' ? 'junction' : 'dir');
+
+    expect(() => resolveSafeOutPath(root, 'escape-link/out.md')).toThrow(
+      /outPath must resolve inside repository root/,
+    );
+    expect(() => resolveSafeOutPath(root, 'escape-link/nested/out.md')).toThrow(
+      /outPath must resolve inside repository root/,
+    );
+    expect(resolveSafeOutPath(root, 'reports/out.md')).toBe(
+      path.join(path.resolve(root), 'reports', 'out.md'),
+    );
   });
 });

@@ -54,7 +54,7 @@ When reviewing AI-written changes across 1–2 active coding threads:
 |---|---|---|
 | `inspect_diff_risk` | **Mid-task** (instant, <1s, zero command execution) | Active **Diff Scope** + **Risk Radar** (buckets, env keys, highlights, diffstat, Markdown) |
 | `collect_proof` | **Before handing work back** (supports `fast`, `staged`, `baseRef`, `only`, `skip`, `timeoutMs`, `concurrency`, `outPath`) | Full empirical **Review Packet** (pass/fail **Gate** table, redacted & trimmed failure excerpts, **Risk Radar**, and ready-to-paste `markdown`) |
-| `generate_pr_body` | **When opening a pull request** (supports `fast`, `staged`, `baseRef`, `only`, `skip`, `title`, `outPath`) | Ready-to-paste GitHub PR description combining empirical **Gate** results, **Risk Radar**, and optional `.relay/state.json` summary, key decisions, and tasks |
+| `generate_pr_body` | **When opening a pull request** (supports `fast`, `staged`, `baseRef`, `only`, `skip`, `timeoutMs`, `concurrency`, `title`, `outPath`) | Ready-to-paste GitHub PR description combining empirical **Gate** results, **Risk Radar**, and optional `.relay/state.json` summary, key decisions, and tasks |
 
 ---
 
@@ -68,7 +68,7 @@ proof collect [--dir <path>] [--fast] [--staged] [--base <ref>] [--only a,b] [--
 proof risk [--dir <path>] [--staged] [--base <ref>] [--json]
 
 # Generate a ready-to-paste GitHub PR description (auto-enriched with .relay/state.json if present)
-proof pr [--dir <path>] [--fast] [--staged] [--base <ref>] [--only a,b] [--skip a,b] [--out <file>] [--json]
+proof pr [--dir <path>] [--fast] [--staged] [--base <ref>] [--only a,b] [--skip a,b] [--title <text>] [--timeout <ms>] [--concurrency <n>] [--out <file>] [--json]
 
 # Start the MCP server over stdio
 proof mcp

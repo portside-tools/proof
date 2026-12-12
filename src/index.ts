@@ -21,7 +21,7 @@ Usage:
                           Run detected verification Gates and output a Review Packet
   proof risk [--dir <path>] [--staged] [--base <ref>] [--json]
                           Inspect the active Diff Scope Risk Radar in <1s without running commands
-  proof pr [--dir <path>] [--fast] [--staged] [--base <ref>] [--only a,b] [--skip a,b] [--out <file>] [--json]
+  proof pr [--dir <path>] [--fast] [--staged] [--base <ref>] [--only a,b] [--skip a,b] [--title <text>] [--timeout <ms>] [--concurrency <n>] [--out <file>] [--json]
                           Generate a ready-to-paste GitHub PR description with empirical Gates, Risk Radar, and optional .relay context`;
 
 async function main(): Promise<void> {

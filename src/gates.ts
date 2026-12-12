@@ -11,6 +11,55 @@ const DEFAULT_NPM_TEST_PLACEHOLDER_RE =
   /^echo\s+["']Error:\s*no test specified["']\s*&&\s*exit\s+1$/i;
 
 const IS_WIN = process.platform === 'win32';
+const BARE_WIN_CMD_RUNNERS = new Set([
+  'npm',
+  'npx',
+  'pnpm',
+  'pnpx',
+  'yarn',
+  'yarnpkg',
+  'bun',
+  'bunx',
+]);
+
+export function clampPositiveMs(value: unknown, fallback: number): number {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+    return Math.floor(value);
+  }
+  return fallback;
+}
+
+export function shouldUseWinCmdWrapper(command: string): boolean {
+  if (!IS_WIN) return false;
+  if (/\.(cmd|bat)$/i.test(command)) return true;
+  if (/\.(exe|com)$/i.test(command)) return false;
+
+  const hasSep = command.includes('/') || command.includes('\\');
+  if (!hasSep && BARE_WIN_CMD_RUNNERS.has(command.toLowerCase())) {
+    return true;
+  }
+
+  if (existsSync(`${command}.cmd`) || existsSync(`${command}.bat`)) {
+    return true;
+  }
+
+  try {
+    const out = execFileSync('where', [command], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    const lines = out
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (lines.some((l) => /\.(exe|com)$/i.test(l))) {
+      return false;
+    }
+    return lines.some((l) => /\.(cmd|bat)$/i.test(l));
+  } catch {
+    return false;
+  }
+}
 
 export function escapeCmdArg(arg: string): string {
   if (arg.length === 0) return '""';
@@ -268,7 +317,12 @@ export function discoverGates(rootDir: string): GateDefinition[] {
         command: custom.command,
         args: custom.args ?? [],
         heavy: custom.heavy,
-        timeoutMs: custom.timeoutMs,
+        timeoutMs:
+          typeof custom.timeoutMs === 'number' &&
+          Number.isFinite(custom.timeoutMs) &&
+          custom.timeoutMs > 0
+            ? Math.floor(custom.timeoutMs)
+            : undefined,
         ifChanged: Array.isArray(custom.ifChanged)
           ? custom.ifChanged.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
           : undefined,
@@ -388,11 +442,12 @@ export function runSingleGate(
   defaultTimeoutMs = DEFAULT_TIMEOUT_MS,
 ): Promise<GateResult> {
   const start = Date.now();
-  const timeoutMs = gate.timeoutMs ?? defaultTimeoutMs;
+  const fallbackTimeoutMs = clampPositiveMs(defaultTimeoutMs, DEFAULT_TIMEOUT_MS);
+  const timeoutMs = clampPositiveMs(gate.timeoutMs, fallbackTimeoutMs);
   const commandLine = [path.basename(gate.command), ...gate.args].join(' ');
 
   return new Promise((resolve) => {
-    const useCmdWrapper = IS_WIN && /\.(cmd|bat)$/i.test(gate.command);
+    const useCmdWrapper = shouldUseWinCmdWrapper(gate.command);
     const spawnCmd = useCmdWrapper ? 'cmd.exe' : gate.command;
     const spawnArgs = useCmdWrapper
       ? [
@@ -535,8 +590,8 @@ export async function runGatesConcurrently(
   rootDir: string,
   options: { concurrency?: number; timeoutMs?: number } = {},
 ): Promise<GateResult[]> {
-  const concurrency = Math.max(1, options.concurrency ?? DEFAULT_CONCURRENCY);
-  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const concurrency = Math.max(1, clampPositiveMs(options.concurrency, DEFAULT_CONCURRENCY));
+  const timeoutMs = clampPositiveMs(options.timeoutMs, DEFAULT_TIMEOUT_MS);
   const results = new Array<GateResult>(gates.length);
   let nextIndex = 0;
 

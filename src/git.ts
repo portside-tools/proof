@@ -120,6 +120,9 @@ export function collectGitDiff(
     scope = 'staged';
   } else if (options.baseRef !== undefined) {
     validateBaseRef(options.baseRef);
+    if (!refExists(rootDir, options.baseRef)) {
+      throw new Error(`Git baseRef does not exist: "${options.baseRef}"`);
+    }
     scope = 'branch';
     baseRef = options.baseRef;
   } else {

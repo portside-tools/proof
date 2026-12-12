@@ -104,9 +104,12 @@ export async function collectProof(
     toRun.push(gate);
   }
 
+  const positiveOrUndefined = (val: unknown): number | undefined =>
+    typeof val === 'number' && Number.isFinite(val) && val > 0 ? Math.floor(val) : undefined;
+
   const executed = await runGatesConcurrently(toRun, rootDir, {
-    concurrency: options.concurrency ?? config.concurrency,
-    timeoutMs: options.timeoutMs ?? config.timeoutMs,
+    concurrency: positiveOrUndefined(options.concurrency) ?? positiveOrUndefined(config.concurrency),
+    timeoutMs: positiveOrUndefined(options.timeoutMs) ?? positiveOrUndefined(config.timeoutMs),
   });
 
   // Reassemble in original discovery order.

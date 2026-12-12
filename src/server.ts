@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -32,6 +32,22 @@ export function resolveSafeOutPath(rootDir: string, outPath: string): string {
   const rel = path.relative(resolvedRoot, resolvedOut);
   if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
     throw new Error(`outPath must resolve inside repository root: ${outPath}`);
+  }
+  if (existsSync(resolvedRoot)) {
+    const realRoot = realpathSync(resolvedRoot);
+    let probe = resolvedOut;
+    while (!existsSync(probe)) {
+      const parent = path.dirname(probe);
+      if (parent === probe) break;
+      probe = parent;
+    }
+    if (existsSync(probe)) {
+      const realProbe = realpathSync(probe);
+      const realRel = path.relative(realRoot, realProbe);
+      if (realRel.startsWith('..') || path.isAbsolute(realRel)) {
+        throw new Error(`outPath must resolve inside repository root: ${outPath}`);
+      }
+    }
   }
   return resolvedOut;
 }
@@ -217,6 +233,18 @@ export function createProofServer(defaultRoot = process.cwd()): McpServer {
           .array(z.string())
           .optional()
           .describe('Optional Gate IDs to skip.'),
+        timeoutMs: z
+          .number()
+          .int()
+          .positive()
+          .optional()
+          .describe('Optional per-gate timeout in milliseconds (overrides default and .proof.json).'),
+        concurrency: z
+          .number()
+          .int()
+          .positive()
+          .optional()
+          .describe('Optional maximum number of concurrent gates (overrides default and .proof.json).'),
         title: z
           .string()
           .optional()
@@ -227,7 +255,7 @@ export function createProofServer(defaultRoot = process.cwd()): McpServer {
           .describe('Optional file path inside repository root to write the Markdown PR body.'),
       },
     },
-    async ({ rootDir, fast, staged, baseRef, only, skip, title, outPath }) => {
+    async ({ rootDir, fast, staged, baseRef, only, skip, timeoutMs, concurrency, title, outPath }) => {
       try {
         const root = rootDir ?? defaultRoot;
         assertRootExists(root);
@@ -238,6 +266,8 @@ export function createProofServer(defaultRoot = process.cwd()): McpServer {
           baseRef,
           only,
           skip,
+          timeoutMs,
+          concurrency,
           title,
         });
 
