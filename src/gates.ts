@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { GateDefinition, GateResult, ProofConfigFile } from './types.js';
 
@@ -151,6 +151,25 @@ function resolveSiblingOrPathTool(
   return null;
 }
 
+function hasSqlFilesInDir(dirPath: string): boolean {
+  if (!existsSync(dirPath)) return false;
+  try {
+    return readdirSync(dirPath).some((entry) => entry.toLowerCase().endsWith('.sql'));
+  } catch {
+    return false;
+  }
+}
+
+function hasEnvFileInRoot(rootDir: string): boolean {
+  try {
+    return readdirSync(rootDir, { withFileTypes: true }).some(
+      (entry) => entry.isFile() && entry.name.startsWith('.env'),
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function loadProofConfig(rootDir: string): ProofConfigFile {
   return readJsonSafe<ProofConfigFile>(path.join(rootDir, '.proof.json')) ?? {};
 }
@@ -237,16 +256,19 @@ export function discoverGates(rootDir: string): GateDefinition[] {
       label: 'Anchor Drift',
       kind: 'anchor',
       command: resolved?.command ?? 'anchor',
-      args: [...(resolved?.argsPrefix ?? []), 'check'],
+      args: [...(resolved?.argsPrefix ?? []), 'check', '--dir', rootDir],
       optional: true,
     });
   }
 
-  // 3. pgcheck migration & RLS verification (when repo has Supabase or Prisma SQL)
+  // 3. pgcheck migration & RLS verification (when repo has Supabase, Prisma, Drizzle, or SQL migrations)
   const hasSqlSource =
     existsSync(path.join(rootDir, 'supabase', 'migrations')) ||
     existsSync(path.join(rootDir, 'supabase', 'schema.sql')) ||
-    existsSync(path.join(rootDir, 'prisma', 'migrations'));
+    existsSync(path.join(rootDir, 'prisma', 'migrations')) ||
+    hasSqlFilesInDir(path.join(rootDir, 'drizzle')) ||
+    hasSqlFilesInDir(path.join(rootDir, 'migrations')) ||
+    hasSqlFilesInDir(path.join(rootDir, 'db', 'migrations'));
   if (hasSqlSource) {
     const resolved = resolveSiblingOrPathTool(rootDir, 'pgcheck');
     gates.push({
@@ -259,17 +281,8 @@ export function discoverGates(rootDir: string): GateDefinition[] {
     });
   }
 
-  // 4. envguard drift & leak verification
-  const hasEnvFiles =
-    existsSync(path.join(rootDir, '.env.example')) ||
-    existsSync(path.join(rootDir, '.env')) ||
-    existsSync(path.join(rootDir, '.env.local'));
-  const hasNodeSourceDir =
-    existsSync(path.join(rootDir, 'package.json')) &&
-    (existsSync(path.join(rootDir, 'src')) ||
-      existsSync(path.join(rootDir, 'app')) ||
-      existsSync(path.join(rootDir, 'lib')));
-  if (hasEnvFiles || hasNodeSourceDir) {
+  // 4. envguard drift & leak verification (only when at least one .env* file exists in rootDir)
+  if (hasEnvFileInRoot(rootDir)) {
     const resolved = resolveSiblingOrPathTool(rootDir, 'envguard');
     gates.push({
       id: 'envguard',

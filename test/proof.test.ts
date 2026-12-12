@@ -159,7 +159,7 @@ describe('Gate auto-detection & Review Packet execution', () => {
     ]);
   });
 
-  it('auto-detects envguard when .env files or Node source directories exist', () => {
+  it('auto-detects envguard only when .env* files exist in rootDir', () => {
     const envDir = makeTempDir();
     writeFileSync(path.join(envDir, '.env.example'), 'API_URL=https://example.com\n');
     const envGates = discoverGates(envDir);
@@ -176,7 +176,24 @@ describe('Gate auto-detection & Review Packet execution', () => {
     writeFileSync(path.join(nodeSrcDir, 'package.json'), JSON.stringify({ name: 'app' }));
     mkdirSync(path.join(nodeSrcDir, 'src'));
     const nodeGates = discoverGates(nodeSrcDir);
-    expect(nodeGates.map((g) => g.id)).toEqual(['envguard']);
+    expect(nodeGates.map((g) => g.id)).toEqual([]);
+  });
+
+  it('auto-detects pgcheck for drizzle/*.sql, migrations/*.sql, and db/migrations/*.sql', () => {
+    const drizzleDir = makeTempDir();
+    mkdirSync(path.join(drizzleDir, 'drizzle'), { recursive: true });
+    writeFileSync(path.join(drizzleDir, 'drizzle', '0000_init.sql'), 'CREATE TABLE t (id int);\n');
+    expect(discoverGates(drizzleDir).map((g) => g.id)).toEqual(['pgcheck']);
+
+    const migDir = makeTempDir();
+    mkdirSync(path.join(migDir, 'migrations'), { recursive: true });
+    writeFileSync(path.join(migDir, 'migrations', '001.sql'), 'CREATE TABLE t (id int);\n');
+    expect(discoverGates(migDir).map((g) => g.id)).toEqual(['pgcheck']);
+
+    const dbMigDir = makeTempDir();
+    mkdirSync(path.join(dbMigDir, 'db', 'migrations'), { recursive: true });
+    writeFileSync(path.join(dbMigDir, 'db', 'migrations', '001.sql'), 'CREATE TABLE t (id int);\n');
+    expect(discoverGates(dbMigDir).map((g) => g.id)).toEqual(['pgcheck']);
   });
 
   it('auto-detects anchor when GLOSSARY.md or .anchor/invariants.md exists and skips gracefully if missing', async () => {
@@ -190,7 +207,7 @@ describe('Gate auto-detection & Review Packet execution', () => {
       kind: 'anchor',
       optional: true,
     });
-    expect(glossaryGates[0]?.args.at(-1)).toBe('check');
+    expect(glossaryGates[0]?.args.slice(-3)).toEqual(['check', '--dir', glossaryDir]);
 
     const missingResult = await runSingleGate(
       {
@@ -227,7 +244,7 @@ describe('Gate auto-detection & Review Packet execution', () => {
       label: 'Anchor Drift',
       kind: 'anchor',
       command: process.execPath,
-      args: [localAnchorEntry, 'check'],
+      args: [localAnchorEntry, 'check', '--dir', invariantsDir],
       optional: true,
     });
 
