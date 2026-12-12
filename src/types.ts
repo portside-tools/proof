@@ -34,6 +34,7 @@ export type GateKind =
   | 'test'
   | 'build'
   | 'check'
+  | 'lockfile'
   | 'anchor'
   | 'pgcheck'
   | 'envguard'
@@ -83,6 +84,7 @@ export interface ProofConfigFile {
   skip?: string[];
   timeoutMs?: number;
   concurrency?: number;
+  strict?: boolean;
 }
 
 export interface CollectProofOptions {
@@ -94,6 +96,7 @@ export interface CollectProofOptions {
   skip?: string[];
   timeoutMs?: number;
   concurrency?: number;
+  strict?: boolean;
 }
 
 export interface ReviewPacket {

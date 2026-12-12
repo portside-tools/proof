@@ -1,6 +1,11 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { collectProof, formatRiskMarkdown } from './packet.js';
+import {
+  collectProof,
+  formatRiskMarkdown,
+  loadPacketFromFile,
+  readCachedPacket,
+} from './packet.js';
 import type { CollectProofOptions, GateResult, ReviewPacket } from './types.js';
 
 export interface RelayTaskSummary {
@@ -20,6 +25,7 @@ export interface RelaySummary {
 
 export interface GeneratePrBodyOptions extends CollectProofOptions {
   title?: string;
+  fromPath?: string;
 }
 
 export interface PrBodyResult {
@@ -150,7 +156,17 @@ export async function generatePrBody(
   options: GeneratePrBodyOptions = {},
 ): Promise<PrBodyResult> {
   const rootDir = path.resolve(options.rootDir ?? process.cwd());
-  const packet = await collectProof({ ...options, rootDir });
+  let packet: ReviewPacket;
+  if (options.fromPath) {
+    const absFrom = path.isAbsolute(options.fromPath)
+      ? options.fromPath
+      : path.resolve(rootDir, options.fromPath);
+    packet = loadPacketFromFile(absFrom);
+  } else {
+    packet =
+      readCachedPacket(rootDir, options) ??
+      (await collectProof({ ...options, rootDir }));
+  }
   const relay = readRelaySummary(rootDir);
 
   const lines: string[] = [];
