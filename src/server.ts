@@ -51,9 +51,16 @@ export function resolveSafeOutPath(rootDir: string, outPath: string): string {
   return resolvedOut;
 }
 
-function assertRootExists(rootDir: string): void {
+export function assertRootExists(rootDir: string): void {
   if (!existsSync(rootDir)) {
     throw new Error(`Repository root does not exist: ${rootDir}`);
+  }
+  const hasGit = existsSync(path.join(rootDir, '.git'));
+  const hasPkg = existsSync(path.join(rootDir, 'package.json'));
+  if (!hasGit && !hasPkg) {
+    throw new Error(
+      `Directory does not appear to be a repository root (missing .git and package.json): ${rootDir}. Pass a specific repository rootDir instead of a multi-repo container directory.`,
+    );
   }
 }
 
@@ -93,6 +100,10 @@ export function createProofServer(defaultRoot = process.cwd()): McpServer {
           .boolean()
           .default(false)
           .describe('Force Diff Scope to git staged changes (--cached).'),
+        strict: z
+          .boolean()
+          .default(false)
+          .describe('Forward --strict to anchor, pgcheck, and envguard gates.'),
         baseRef: z
           .string()
           .optional()
@@ -123,7 +134,7 @@ export function createProofServer(defaultRoot = process.cwd()): McpServer {
           .describe('Optional file path to write the Markdown Review Packet.'),
       },
     },
-    async ({ rootDir, fast, staged, baseRef, only, skip, timeoutMs, concurrency, outPath }) => {
+    async ({ rootDir, fast, staged, strict, baseRef, only, skip, timeoutMs, concurrency, outPath }) => {
       try {
         const root = rootDir ?? defaultRoot;
         assertRootExists(root);
@@ -131,6 +142,7 @@ export function createProofServer(defaultRoot = process.cwd()): McpServer {
           rootDir: root,
           fast,
           staged,
+          strict,
           baseRef,
           only,
           skip,
@@ -173,6 +185,10 @@ export function createProofServer(defaultRoot = process.cwd()): McpServer {
           .boolean()
           .default(false)
           .describe('Force Diff Scope to git staged changes (--cached).'),
+        strict: z
+          .boolean()
+          .default(false)
+          .describe('Forward --strict to anchor, pgcheck, and envguard gates.'),
         baseRef: z
           .string()
           .optional()
@@ -218,6 +234,10 @@ export function createProofServer(defaultRoot = process.cwd()): McpServer {
           .boolean()
           .default(false)
           .describe('Force Diff Scope to git staged changes (--cached).'),
+        strict: z
+          .boolean()
+          .default(false)
+          .describe('Forward --strict to anchor, pgcheck, and envguard gates.'),
         baseRef: z
           .string()
           .optional()
@@ -246,26 +266,46 @@ export function createProofServer(defaultRoot = process.cwd()): McpServer {
           .string()
           .optional()
           .describe('Optional top-level Markdown title for the PR description.'),
+        fromPath: z
+          .string()
+          .optional()
+          .describe('Optional path inside repository root to a saved ReviewPacket JSON file (skips re-running gates).'),
         outPath: z
           .string()
           .optional()
           .describe('Optional file path inside repository root to write the Markdown PR body.'),
       },
     },
-    async ({ rootDir, fast, staged, baseRef, only, skip, timeoutMs, concurrency, title, outPath }) => {
+    async ({
+      rootDir,
+      fast,
+      staged,
+      strict,
+      baseRef,
+      only,
+      skip,
+      timeoutMs,
+      concurrency,
+      title,
+      fromPath,
+      outPath,
+    }) => {
       try {
         const root = rootDir ?? defaultRoot;
         assertRootExists(root);
+        const safeFromPath = fromPath ? resolveSafeOutPath(root, fromPath) : undefined;
         const result = await generatePrBody({
           rootDir: root,
           fast,
           staged,
+          strict,
           baseRef,
           only,
           skip,
           timeoutMs,
           concurrency,
           title,
+          fromPath: safeFromPath,
         });
 
         if (outPath) {

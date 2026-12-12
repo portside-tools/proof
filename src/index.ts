@@ -17,11 +17,11 @@ const USAGE = `proof - 60-second Proof-of-Work & Review Packet CLI and MCP serve
 Usage:
   proof                   Start the MCP server over stdio
   proof mcp               Start the MCP server over stdio
-  proof collect [--dir <path>] [--fast] [--staged] [--base <ref>] [--only a,b] [--skip a,b] [--timeout <ms>] [--concurrency <n>] [--out <file>] [--json]
+  proof collect [--dir <path>] [--fast] [--staged] [--strict] [--base <ref>] [--only a,b] [--skip a,b] [--timeout <ms>] [--concurrency <n>] [--out <file>] [--json]
                           Run detected verification Gates and output a Review Packet
   proof risk [--dir <path>] [--staged] [--base <ref>] [--json]
                           Inspect the active Diff Scope Risk Radar in <1s without running commands
-  proof pr [--dir <path>] [--fast] [--staged] [--base <ref>] [--only a,b] [--skip a,b] [--title <text>] [--timeout <ms>] [--concurrency <n>] [--out <file>] [--json]
+  proof pr [--dir <path>] [--fast] [--staged] [--strict] [--base <ref>] [--only a,b] [--skip a,b] [--title <text>] [--from-file <path>] [--timeout <ms>] [--concurrency <n>] [--out <file>] [--json]
                           Generate a ready-to-paste GitHub PR description with empirical Gates, Risk Radar, and optional .relay context`;
 
 async function main(): Promise<void> {
@@ -44,6 +44,7 @@ async function main(): Promise<void> {
       rootDir,
       fast: parsed.fast,
       staged: parsed.staged,
+      strict: parsed.strict,
       baseRef: parsed.baseRef,
       only: parsed.only,
       skip: parsed.skip,
@@ -88,12 +89,14 @@ async function main(): Promise<void> {
       rootDir,
       fast: parsed.fast,
       staged: parsed.staged,
+      strict: parsed.strict,
       baseRef: parsed.baseRef,
       only: parsed.only,
       skip: parsed.skip,
       timeoutMs: parsed.timeoutMs,
       concurrency: parsed.concurrency,
       title: parsed.title,
+      fromPath: parsed.fromPath,
     });
     const output = parsed.json ? JSON.stringify(result, null, 2) : result.markdown;
     if (parsed.outPath) {

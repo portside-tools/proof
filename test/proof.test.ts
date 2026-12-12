@@ -25,7 +25,7 @@ import {
   inspectDiffRisk,
   readRelaySummary,
 } from '../src/packet.js';
-import { resolveSafeOutPath } from '../src/server.js';
+import { assertRootExists, resolveSafeOutPath } from '../src/server.js';
 
 const tempDirs: string[] = [];
 
@@ -316,6 +316,7 @@ describe('CLI argument parsing', () => {
       rootDir: './app',
       fast: true,
       staged: false,
+      strict: false,
       only: ['typecheck', 'anchor'],
       outPath: 'packet.md',
       json: false,
@@ -564,6 +565,7 @@ describe('v0.3 features: redaction, ifChanged, Bun detection, CLI timeout/concur
     ).toEqual({
       fast: true,
       staged: false,
+      strict: false,
       timeoutMs: 45000,
       concurrency: 6,
       json: false,
@@ -708,6 +710,7 @@ describe('proof pr & generatePrBody with optional .relay/state.json', () => {
       rootDir: './repo',
       fast: true,
       staged: true,
+      strict: false,
       baseRef: 'main',
       only: ['typecheck', 'test'],
       skip: ['build'],
@@ -724,6 +727,7 @@ describe('proof pr & generatePrBody with optional .relay/state.json', () => {
     ).toEqual({
       fast: false,
       staged: false,
+      strict: false,
       json: false,
       title: 'feat: release',
       timeoutMs: 5000,
@@ -786,5 +790,115 @@ describe('v0.4.x bug fixes', () => {
     expect(resolveSafeOutPath(root, 'reports/out.md')).toBe(
       path.join(path.resolve(root), 'reports', 'out.md'),
     );
+  });
+});
+
+describe('v0.4.1 issues (#4-#10)', () => {
+  it('skips auto-detected anchor/pgcheck/envguard gates when check/lint/test scripts invoke them (#4)', () => {
+    const dir = makeTempDir();
+    writeFileSync(
+      path.join(dir, 'package.json'),
+      JSON.stringify({
+        name: 'dedup-scripts',
+        scripts: {
+          check: 'anchor check && tsc --noEmit',
+          lint: 'eslint . && envguard check',
+          test: 'vitest run && pgcheck verify',
+        },
+      }),
+    );
+    writeFileSync(path.join(dir, 'GLOSSARY.md'), '# Glossary\n');
+    mkdirSync(path.join(dir, 'supabase', 'migrations'), { recursive: true });
+    writeFileSync(path.join(dir, 'supabase', 'migrations', '001.sql'), 'select 1;\n');
+    writeFileSync(path.join(dir, '.env'), 'FOO=bar\n');
+
+    const gates = discoverGates(dir);
+    expect(gates.map((g) => g.id)).not.toContain('anchor');
+    expect(gates.map((g) => g.id)).not.toContain('pgcheck');
+    expect(gates.map((g) => g.id)).not.toContain('envguard');
+  });
+
+  it('forwards --strict to anchor, pgcheck, and envguard gates and parses --strict CLI flag (#6)', () => {
+    const dir = makeTempDir();
+    writeFileSync(path.join(dir, 'GLOSSARY.md'), '# Glossary\n');
+    mkdirSync(path.join(dir, 'supabase', 'migrations'), { recursive: true });
+    writeFileSync(path.join(dir, 'supabase', 'migrations', '001.sql'), 'select 1;\n');
+    writeFileSync(path.join(dir, '.env'), 'FOO=bar\n');
+
+    const gates = discoverGates(dir, { strict: true });
+    expect(gates.find((g) => g.id === 'anchor')?.args).toContain('--strict');
+    expect(gates.find((g) => g.id === 'pgcheck')?.args).toContain('--strict');
+    expect(gates.find((g) => g.id === 'envguard')?.args).toContain('--strict');
+
+    expect(parseCollectArgs(['--strict']).strict).toBe(true);
+    expect(parsePrArgs(['--strict', '--from-file', 'packet.json'])).toMatchObject({
+      strict: true,
+      fromPath: 'packet.json',
+    });
+  });
+
+  it('discovers lockfile gate with ifChanged for npm repos with package-lock.json (#7)', () => {
+    const dir = makeTempDir();
+    writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'lock-test' }));
+    writeFileSync(path.join(dir, 'package-lock.json'), JSON.stringify({ lockfileVersion: 3 }));
+
+    const gates = discoverGates(dir);
+    const lockfile = gates.find((g) => g.id === 'lockfile');
+    expect(lockfile).toBeDefined();
+    expect(lockfile?.kind).toBe('lockfile');
+    expect(lockfile?.args).toContain('--dry-run');
+    expect(lockfile?.ifChanged).toEqual(['package.json', 'package-lock.json']);
+
+    // Should not add npm lockfile gate when pnpm-lock.yaml is present
+    writeFileSync(path.join(dir, 'pnpm-lock.yaml'), 'lockfileVersion: 9.0\n');
+    expect(discoverGates(dir).find((g) => g.id === 'lockfile')).toBeUndefined();
+  });
+
+  it('reuses saved ReviewPacket via fromPath and short-lived cache in generatePrBody (#5)', async () => {
+    const dir = makeTempDir();
+    initGitRepo(dir);
+    writeFileSync(
+      path.join(dir, 'package.json'),
+      JSON.stringify({
+        name: 'cache-test',
+        scripts: { typecheck: 'node -e "process.exit(0)"' },
+      }),
+    );
+    execFileSync('git', ['add', '.'], { cwd: dir, stdio: 'ignore' });
+    execFileSync('git', ['commit', '-m', 'init'], { cwd: dir, stdio: 'ignore' });
+
+    const packet = await collectProof({ rootDir: dir });
+    const savedPath = path.join(dir, 'saved-packet.json');
+    writeFileSync(savedPath, JSON.stringify(packet));
+
+    const fromFileResult = await generatePrBody({
+      rootDir: dir,
+      fromPath: 'saved-packet.json',
+      title: 'From file PR',
+    });
+    expect(fromFileResult.packet.generatedAt).toBe(packet.generatedAt);
+    expect(fromFileResult.markdown).toContain('# From file PR');
+
+    // Remove saved-packet.json and verify short-lived cache hit without re-running gates
+    rmSync(savedPath);
+    const cachedResult = await generatePrBody({ rootDir: dir, title: 'Cached PR' });
+    expect(cachedResult.packet.generatedAt).toBe(packet.generatedAt);
+    expect(cachedResult.markdown).toContain('# Cached PR');
+  });
+
+  it('rejects multi-repo container directories lacking .git and package.json (#9)', () => {
+    const container = makeTempDir();
+    mkdirSync(path.join(container, 'repo-a'));
+    mkdirSync(path.join(container, 'repo-b'));
+
+    expect(() => assertRootExists(container)).toThrow(/missing \.git and package\.json/);
+
+    const repoWithPkg = makeTempDir();
+    writeFileSync(path.join(repoWithPkg, 'package.json'), '{}');
+    expect(() => assertRootExists(repoWithPkg)).not.toThrow();
+
+    const repoWithGit = makeTempDir();
+    initGitRepo(repoWithGit);
+    expect(() => assertRootExists(repoWithGit)).not.toThrow();
   });
 });

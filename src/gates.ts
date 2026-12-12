@@ -170,6 +170,25 @@ function hasEnvFileInRoot(rootDir: string): boolean {
   }
 }
 
+export interface DiscoverGatesOptions {
+  strict?: boolean;
+}
+
+function scriptInvokesTool(
+  scripts: Record<string, string> | undefined,
+  toolName: 'anchor' | 'pgcheck' | 'envguard',
+): boolean {
+  if (!scripts) return false;
+  const re = new RegExp(`\\b${toolName}\\b`, 'i');
+  for (const key of ['check', 'lint', 'test'] as const) {
+    const body = scripts[key];
+    if (typeof body === 'string' && re.test(body)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function loadProofConfig(rootDir: string): ProofConfigFile {
   return readJsonSafe<ProofConfigFile>(path.join(rootDir, '.proof.json')) ?? {};
 }
@@ -178,9 +197,13 @@ export function loadProofConfig(rootDir: string): ProofConfigFile {
  * Auto-detects verification Gates from the repository (package.json, Anchor, pgcheck,
  * envguard, Python pyproject.toml) and merges any custom gates declared in `.proof.json`.
  */
-export function discoverGates(rootDir: string): GateDefinition[] {
+export function discoverGates(
+  rootDir: string,
+  options: DiscoverGatesOptions = {},
+): GateDefinition[] {
   const gates: GateDefinition[] = [];
   const config = loadProofConfig(rootDir);
+  const strictArgs = options.strict ? ['--strict'] : [];
 
   // 1. Node / package.json scripts
   const pkg = readJsonSafe<{ scripts?: Record<string, string> }>(
@@ -244,19 +267,35 @@ export function discoverGates(rootDir: string): GateDefinition[] {
     }
   }
 
+  // 1b. Lockfile sync check (npm ci --dry-run when package-lock.json exists and packageManager is npm)
+  if (pkg && existsSync(path.join(rootDir, 'package-lock.json'))) {
+    const pm = detectPackageManager(rootDir);
+    if (pm === 'npm' || pm === 'npm.cmd') {
+      gates.push({
+        id: 'lockfile',
+        label: 'Lockfile Sync',
+        kind: 'lockfile',
+        command: pm,
+        args: ['ci', '--dry-run', '--ignore-scripts'],
+        optional: true,
+        ifChanged: ['package.json', 'package-lock.json'],
+      });
+    }
+  }
+
   // 2. Anchor drift check (when repo has Anchor governance files)
   const hasAnchorFiles =
     existsSync(path.join(rootDir, 'GLOSSARY.md')) ||
     existsSync(path.join(rootDir, '.anchor', 'invariants.md')) ||
     existsSync(path.join(rootDir, 'docs', 'adr'));
-  if (hasAnchorFiles) {
+  if (hasAnchorFiles && !scriptInvokesTool(pkg?.scripts, 'anchor')) {
     const resolved = resolveSiblingOrPathTool(rootDir, 'anchor');
     gates.push({
       id: 'anchor',
       label: 'Anchor Drift',
       kind: 'anchor',
       command: resolved?.command ?? 'anchor',
-      args: [...(resolved?.argsPrefix ?? []), 'check', '--dir', rootDir],
+      args: [...(resolved?.argsPrefix ?? []), 'check', '--dir', rootDir, ...strictArgs],
       optional: true,
     });
   }
@@ -269,27 +308,27 @@ export function discoverGates(rootDir: string): GateDefinition[] {
     hasSqlFilesInDir(path.join(rootDir, 'drizzle')) ||
     hasSqlFilesInDir(path.join(rootDir, 'migrations')) ||
     hasSqlFilesInDir(path.join(rootDir, 'db', 'migrations'));
-  if (hasSqlSource) {
+  if (hasSqlSource && !scriptInvokesTool(pkg?.scripts, 'pgcheck')) {
     const resolved = resolveSiblingOrPathTool(rootDir, 'pgcheck');
     gates.push({
       id: 'pgcheck',
       label: 'pgcheck Migrations & RLS',
       kind: 'pgcheck',
       command: resolved?.command ?? 'pgcheck',
-      args: [...(resolved?.argsPrefix ?? []), 'verify', '--dir', rootDir],
+      args: [...(resolved?.argsPrefix ?? []), 'verify', '--dir', rootDir, ...strictArgs],
       optional: true,
     });
   }
 
   // 4. envguard drift & leak verification (only when at least one .env* file exists in rootDir)
-  if (hasEnvFileInRoot(rootDir)) {
+  if (hasEnvFileInRoot(rootDir) && !scriptInvokesTool(pkg?.scripts, 'envguard')) {
     const resolved = resolveSiblingOrPathTool(rootDir, 'envguard');
     gates.push({
       id: 'envguard',
       label: 'Envguard Drift',
       kind: 'envguard',
       command: resolved?.command ?? 'envguard',
-      args: [...(resolved?.argsPrefix ?? []), 'check', '--dir', rootDir],
+      args: [...(resolved?.argsPrefix ?? []), 'check', '--dir', rootDir, ...strictArgs],
       optional: true,
     });
   }

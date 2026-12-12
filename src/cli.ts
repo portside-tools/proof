@@ -2,6 +2,7 @@ export interface ParsedCollectArgs {
   rootDir?: string;
   fast: boolean;
   staged: boolean;
+  strict: boolean;
   baseRef?: string;
   only?: string[];
   skip?: string[];
@@ -22,12 +23,14 @@ export interface ParsedPrArgs {
   rootDir?: string;
   fast: boolean;
   staged: boolean;
+  strict: boolean;
   baseRef?: string;
   only?: string[];
   skip?: string[];
   timeoutMs?: number;
   concurrency?: number;
   title?: string;
+  fromPath?: string;
   outPath?: string;
   json: boolean;
 }
@@ -62,6 +65,7 @@ export function parseCollectArgs(args: string[]): ParsedCollectArgs {
   const parsed: ParsedCollectArgs = {
     fast: false,
     staged: false,
+    strict: false,
     json: false,
   };
 
@@ -74,6 +78,8 @@ export function parseCollectArgs(args: string[]): ParsedCollectArgs {
       parsed.fast = true;
     } else if (arg === '--staged') {
       parsed.staged = true;
+    } else if (arg === '--strict') {
+      parsed.strict = true;
     } else if (arg === '--base') {
       parsed.baseRef = takeValue(args, i, arg);
       i++;
@@ -132,6 +138,7 @@ export function parsePrArgs(args: string[]): ParsedPrArgs {
   const parsed: ParsedPrArgs = {
     fast: false,
     staged: false,
+    strict: false,
     json: false,
   };
 
@@ -144,6 +151,8 @@ export function parsePrArgs(args: string[]): ParsedPrArgs {
       parsed.fast = true;
     } else if (arg === '--staged') {
       parsed.staged = true;
+    } else if (arg === '--strict') {
+      parsed.strict = true;
     } else if (arg === '--base') {
       parsed.baseRef = takeValue(args, i, arg);
       i++;
@@ -161,6 +170,9 @@ export function parsePrArgs(args: string[]): ParsedPrArgs {
       i++;
     } else if (arg === '--title') {
       parsed.title = takeValue(args, i, arg);
+      i++;
+    } else if (arg === '--from-file') {
+      parsed.fromPath = takeValue(args, i, arg);
       i++;
     } else if (arg === '--out') {
       parsed.outPath = takeValue(args, i, arg);
